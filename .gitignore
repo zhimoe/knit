@@ -1,5 +1,6 @@
 # build output
 /dist/
+/.nimi/
 web/dist/
 web/node_modules/
 shots/
@@ -9,6 +10,7 @@ nimcache/
 /knit
 src/main
 scripts/bench_libgit2
+scripts/repro_nimi_ipc
 tests/test_all
 tests/test_write
 tests/test_diff
@@ -16,6 +18,8 @@ tests/test_gitlib
 tests/test_ipc
 tests/test_merge
 tests/test_rebase
+tests/test_v04
+tests/test_host_upgrade
 *.exe
 !scripts/*.exe
 *.pdb

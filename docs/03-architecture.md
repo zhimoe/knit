@@ -26,8 +26,8 @@
 | 线程 | 做什么 | 禁止 |
 |---|---|---|
 | UI 主线程 | nimi 事件循环、`bindService`、窗口操作 | 任何 git 调用、文件大读写 |
-| 运行时 | `config.nims`：`--mm:refc --threads:on` | 原因见 §7.1（ARC/ORC 下后台 IPC 不稳） |
-| IPC 工作池（nimi 内置，有界） | 所有 `bindBackgroundService` 方法 | 触碰窗口/菜单/控件树 |
+| 运行时 | `config.nims`：`--mm:atomicArc --threads:on` | 共享 `ref` 之外的可变全局不加锁访问 |
+| IPC 工作池（nimi 内置 `SharedQueue`，有界） | 所有 `bindBackgroundService` 方法 | 触碰窗口/菜单/控件树 |
 | git CLI 子进程 | 写操作 | 并发同仓库写 |
 
 **同仓库串行化**：宿主维护 `Table[repoPath, seq[pending]]`，
@@ -102,22 +102,16 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 
 ### 3.3 事件推送（宿主 → 前端）
 
-nimi 目前没有流式 Channel（见 `nimi` 文档的 backlog），P0 用**双通道**：
+基于 nimi v0.2.0 的无 GC `queuePageEvent`（`core/pageevents.nim`）实时推送，无需轮询：
 
 | 事件 | 机制 | 频率 |
 |---|---|---|
-| `repo:changed` | `window.eval("window.knitEvent(...)")` 单条 JSON | watch 触发，300 ms debounce |
+| `repo:changed` | `queuePageEvent` → `window.nimi.on("repo:changed", ...)` | watch 触发（内置忽略与 150 ms 去抖），前端 500 ms 合批 |
 | `git:command` | 同上，用于 Console 面板 | 每命令 1 条 |
 | `agent:output` | 同上，行级；100 ms 合批 | 流式 |
 | `agent:exit` | 同上 | 一次性 |
 
-前端暴露唯一的全局接收器：
-
-```ts
-window.knitEvent = (name: string, payloadJson: string) => { /* 分发 */ };
-```
-
-P1：向 nimi 提「流式 Channel」补丁（见 §7）。
+离线夹具（`web/test/harness.html`）同时兼容 `window.nimi.on` 与 `window.knitEvent`。
 
 ## 4. 启动时序（300 ms 预算）
 
@@ -156,31 +150,14 @@ P1：向 nimi 提「流式 Channel」补丁（见 §7）。
 - 命中后：标记仓库脏 → 300 ms debounce → `Repo.status({paths:[该仓库]})`。
 - 单次事件风暴上限：同一仓库 1 s 内最多触发 2 次 status。
 
-## 7. 需要的框架补丁（登记后单独提交到 nimi）
+## 7. 框架能力对齐状态（已升级至 nimi v0.2.0）
 
-### 7.1 已确认的框架问题与本地兜底
-
-| 问题 | 复现 | 本项目处理 |
+| 原问题 / 需求 | nimi v0.2.0 方案 | knit 当前状态 |
 |---|---|---|
-| 后台 IPC 通道在 `--mm:arc` / `--mm:atomicArc` / `--mm:orc` 下反复调用会堆损坏（SIGSEGV，栈在 `completeIpcCall` 的 JSON 序列化/解析） | `scripts/repro-nimi-ipc.nim`：最小 nimi 窗口 + 一个 `bindBackgroundService` 方法，页面每 300 ms 调一次，几十次内崩溃；同步 `bindService` 不崩；`--mm:refc` 不崩 | `config.nims` 使用 `--mm:refc --threads:on`；不修改 nimi。上游修复后回退到 arc。 |
-
-> 这是运行时选择，不是产品代码分支；服务器/Windows 构建同样使用该 config。
-> 事件推送仍然走 `window.eval`，且前端对 `window.knitEvent` 的处理统一 `setTimeout(0)`
-> 延后到一次新的宏任务，避免在原生 eval 栈内同步回调 bridge。
-
-### 7.2 计划中的补丁
-
-| 需求 | 现在 | 影响 | 优先级 |
-|---|---|---|---|
-| 流式 IPC（Channel） | 只有 JSON 往返 | agent 输出 / fetch 进度只能靠 `eval` 推送 | P1 |
-| `FileServer` 支持运行时追加根（`blobs/`） | 单根、启动时注册 | 大 diff 只能走分块 IPC | P1 |
-| `devCommand`/`devUrl`（vite HMR） | 文档有设计，CLI 未实现 | 前端开发要手动重建 → **已在 `src/main.nim` 用 `KNIT_DEV=1` 内建 reload watcher 兜底** | P0 已兜底，P1 上游 |
-| 安装器/签名/自动更新 | 无 | 分发 | P1 |
-
-兜底方案（P0 必须先做，不能等上游）：
-- **已实现**：`KNIT_DEV=1` 时 `main.nim` 自己 `watch(web/dist)`，250 ms debounce 后 `window.eval("location.reload()")`。
-  配合 `cd web && bun run dev`（bun 侧 watch 重建）即可得到近似 HMR。
-- 大 diff 分块：按 §3.2（M2.6 落地）。
+| 后台 IPC 通道在 ARC/ORC 下堆损坏（SIGSEGV） | `core/sharedqueue.nim` 替代旧式 `Channel`，修复 `loop.nim` 锁初始化竞态 | 已切回 `--mm:atomicArc --threads:on`，`scripts/repro_nimi_ipc.nim --smoke` 纳入 CI 回归 |
+| 宿主 → 页面实时事件推送与流式/取消协议 | `queuePageEvent` / `window.nimi.on` / `window.nimi.stream` (`AbortSignal`) / `reportError` | 已移除 `Shell.pollEvents` 150 ms 轮询与手写共享内存环；Diff 切换接入 `AbortController` |
+| 零释放内存 VFS 与运行时追加根（`/blobs`） | `embedAssets` + `newMemoryFileServer` + `files.mount("/blobs", ...)`，Windows WebView2 统一走 `WebResourceRequested` | 已移除 `web-bundle` 临时落盘，内嵌构建直接从内存提供三端一致的 `nimi://app/` 资源并挂载 `/blobs` |
+| 桌面宿主标准库（路径/便携模式/原子写/编辑器/日志脱敏） | `nimi/paths`、`nimi/shell`、`nimi/log`、`WindowOptions.autosaveName` | `main.nim`、`store.nim`、`logger.nim` 已全面复用框架底座 |
 
 ## 8. 打包
 

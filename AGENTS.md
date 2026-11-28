@@ -32,9 +32,7 @@
 ## 3. 代码约定
 
 **Nim**
-- 运行时按 `config.nims`：当前为 `--mm:refc --threads:on`。原因：nimi 的后台 IPC 通道
-  在 ARC/ORC 下反复调用会堆损坏（Nim 2.4.2 上可复现，见 docs/03 §7.1）；框架修复后
-  回退到 `--mm:arc`。不引入其它新运行时特性。
+- 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.2.0 已将跨线程 IPC 与事件队列重构为无 GC 的 `SharedQueue`，ARC 下完全稳定）。不引入其它新运行时特性。
 - 目录：`src/main.nim`（入口）、`src/knit/{types,store,index,gitops,diff,merge,agent,events,services}.nim`。
   `gitlib.nim`（libgit2）在 M1.1 落地。
 - 公开 proc 带 `*` 与简短 `##` 文档注释；错误统一抛 `KnitError(kind, message, hint)`。

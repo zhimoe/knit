@@ -3,6 +3,7 @@ name: Windows Smoke & Portable Build
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -18,10 +19,11 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi
+      - name: Checkout nimi v0.2.0+
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
+          ref: main
           path: nimi
 
       - name: Setup Bun
@@ -56,7 +58,7 @@ jobs:
           bun run build
           bunx -p typescript tsc --noEmit
 
-      - name: Run Nim unit tests on real Windows
+      - name: Run Nim unit tests on real Windows (--mm:atomicArc)
         working-directory: knit
         shell: pwsh
         run: |
@@ -64,7 +66,30 @@ jobs:
           git config --global user.email "ci@knit.local"
           nim c -r -d:knitNoLibgit2 --hints:off --path:../nimi/src tests/test_all.nim
 
-      - name: Build Windows portable exe (MinGW gcc)
+      - name: Run atomicArc background IPC + event stress smoke on WebView2
+        working-directory: knit
+        shell: pwsh
+        run: |
+          $reproDir = Join-Path $env:TEMP "knit-repro-arc"
+          if (Test-Path $reproDir) { Remove-Item -Recurse -Force $reproDir }
+          New-Item -ItemType Directory -Force -Path $reproDir | Out-Null
+          Copy-Item -Force ..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll "$reproDir\WebView2Loader.dll"
+          nim c -d:release --hints:off --path:../nimi/src -o:"$reproDir\repro.exe" scripts/repro_nimi_ipc.nim
+          if ($LASTEXITCODE -ne 0) { throw "repro build failed ($LASTEXITCODE)" }
+          $smokeFile = Join-Path $reproDir "repro-smoke.txt"
+          $env:NIMI_SMOKE_OUT = $smokeFile
+          $p = Start-Process -FilePath "$reproDir\repro.exe" -ArgumentList "--smoke" -WorkingDirectory $reproDir -PassThru
+          if (-not $p.WaitForExit(30000)) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            throw "repro.exe --smoke timed out"
+          }
+          $out = Get-Content $smokeFile -ErrorAction SilentlyContinue
+          Write-Host "Repro smoke output: $out (ExitCode=$($p.ExitCode))"
+          if ($p.ExitCode -ne 0 -or -not ($out -match "calls=60")) {
+            throw "repro.exe --smoke failed (exit=$($p.ExitCode), out=$out)"
+          }
+
+      - name: Build Windows portable exe (MinGW gcc, zero-extraction VFS)
         working-directory: knit
         shell: pwsh
         run: |
@@ -99,64 +124,38 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
           @{ root = ($ws -replace '\\','/') } | ConvertTo-Json | Set-Content "$dataDir\settings.json"
           $smokeFile = Join-Path $runDir "smoke.txt"
+          $nimiSmokeFile = Join-Path $runDir "nimi-smoke.txt"
           $stdoutFile = Join-Path $runDir "stdout.txt"
           $stderrFile = Join-Path $runDir "stderr.txt"
           $env:KNIT_SMOKE_OUT = $smokeFile
+          $env:NIMI_SMOKE_OUT = $nimiSmokeFile
           $env:CI = "true"
           $p = Start-Process -FilePath "$runDir\knit.exe" -ArgumentList "--smoke" `
             -WorkingDirectory $runDir -RedirectStandardOutput $stdoutFile `
             -RedirectStandardError $stderrFile -PassThru
           if (-not $p.WaitForExit(45000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Write-Host "=== stdout.txt ==="
             Get-Content $stdoutFile -ErrorAction SilentlyContinue
-            Write-Host "=== stderr.txt ==="
             Get-Content $stderrFile -ErrorAction SilentlyContinue
-            Write-Host "=== knit.log ==="
             Get-Content "$dataDir\logs\knit.log" -ErrorAction SilentlyContinue
-            Write-Host "=== crash.log ==="
             Get-Content "$dataDir\crash.log" -ErrorAction SilentlyContinue
-            Get-Content "$runDir\knit-crash.log" -ErrorAction SilentlyContinue
-            throw "MinGW knit.exe --smoke timed out after 30s"
+            throw "MinGW knit.exe --smoke timed out"
           }
           Write-Host "ExitCode = $($p.ExitCode)"
-          Write-Host "=== stdout.txt ==="
-          Get-Content $stdoutFile -ErrorAction SilentlyContinue
-          Write-Host "=== stderr.txt ==="
-          Get-Content $stderrFile -ErrorAction SilentlyContinue
           Write-Host "=== smoke.txt ==="
           Get-Content $smokeFile -ErrorAction SilentlyContinue
+          Write-Host "=== nimi-smoke.txt ==="
+          Get-Content $nimiSmokeFile -ErrorAction SilentlyContinue
           Write-Host "=== knit.log ==="
           Get-Content "$dataDir\logs\knit.log" -ErrorAction SilentlyContinue
-          Write-Host "=== crash.log ==="
-          Get-Content "$dataDir\crash.log" -ErrorAction SilentlyContinue
-          Get-Content "$runDir\knit-crash.log" -ErrorAction SilentlyContinue
-          Get-Content "$env:TEMP\knit-crash.log" -ErrorAction SilentlyContinue
-          if ($p.ExitCode -ne 0 -or -not (Test-Path $smokeFile)) {
-            Write-Host "=== Debug stacktrace build smoke ==="
-            nim c -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
-              --stackTrace:on --lineTrace:on --hints:off --path:../nimi/src `
-              -o:"$runDir\knit-debug.exe" src/main.nim
-            if ($LASTEXITCODE -eq 0) {
-              $dbgOut = Join-Path $runDir "dbg-stdout.txt"
-              $dbgErr = Join-Path $runDir "dbg-stderr.txt"
-              $dp = Start-Process -FilePath "$runDir\knit-debug.exe" -ArgumentList "--smoke" `
-                -WorkingDirectory $runDir -RedirectStandardOutput $dbgOut `
-                -RedirectStandardError $dbgErr -PassThru
-              if (-not $dp.WaitForExit(30000)) {
-                Stop-Process -Id $dp.Id -Force -ErrorAction SilentlyContinue
-              }
-              Write-Host "Debug ExitCode = $($dp.ExitCode)"
-              Write-Host "=== dbg-stdout ==="
-              Get-Content $dbgOut -ErrorAction SilentlyContinue
-              Write-Host "=== dbg-stderr ==="
-              Get-Content $dbgErr -ErrorAction SilentlyContinue
-            }
+          if (Test-Path "$dataDir\web-bundle") {
+            throw "Expected zero-extraction VFS, but web-bundle was written to disk!"
+          }
+          if ($p.ExitCode -ne 0 -or -not (Test-Path $smokeFile) -or -not (Test-Path $nimiSmokeFile)) {
             throw "MinGW smoke failed (exit=$($p.ExitCode))"
           }
 
       - name: Test Zig cc portable exe (--app:gui) on real Windows + WebView2
-        if: always()
         working-directory: knit
         shell: pwsh
         run: |
@@ -186,27 +185,12 @@ jobs:
             -RedirectStandardError $stderrFile -PassThru
           if (-not $p.WaitForExit(45000)) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            Write-Host "=== zig stdout ==="
-            Get-Content $stdoutFile -ErrorAction SilentlyContinue
-            Write-Host "=== zig stderr ==="
-            Get-Content $stderrFile -ErrorAction SilentlyContinue
-            Write-Host "=== zig knit.log ==="
             Get-Content "$dataDir\logs\knit.log" -ErrorAction SilentlyContinue
-            Write-Host "=== zig crash.log ==="
             Get-Content "$dataDir\crash.log" -ErrorAction SilentlyContinue
-            throw "Zig knit.exe --smoke timed out after 30s"
+            throw "Zig knit.exe --smoke timed out"
           }
           Write-Host "Zig ExitCode = $($p.ExitCode)"
-          Write-Host "=== zig stdout ==="
-          Get-Content $stdoutFile -ErrorAction SilentlyContinue
-          Write-Host "=== zig stderr ==="
-          Get-Content $stderrFile -ErrorAction SilentlyContinue
-          Write-Host "=== zig smoke.txt ==="
           Get-Content $smokeFile -ErrorAction SilentlyContinue
-          Write-Host "=== zig knit.log ==="
-          Get-Content "$dataDir\logs\knit.log" -ErrorAction SilentlyContinue
-          Write-Host "=== zig crash.log ==="
-          Get-Content "$dataDir\crash.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0 -or -not (Test-Path $smokeFile)) {
             throw "Zig smoke failed (exit=$($p.ExitCode))"
           }

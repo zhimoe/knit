@@ -19,7 +19,7 @@ bun run build
 npx tsc --noEmit
 Pop-Location
 
-Write-Host "[2/4] Compiling knit.exe (static libgit2, --mm:refc --threads:on)..."
+Write-Host "[2/4] Compiling knit.exe (static libgit2, --mm:atomicArc --threads:on)..."
 New-Item -ItemType Directory -Force -Path dist | Out-Null
 
 $nimArgs = @(
@@ -43,6 +43,7 @@ Copy-Item -Recurse -Force "web\dist\*" $resDir
 
 $loaderCandidates = @(
   $env:WEBVIEW2_LOADER,
+  "..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll",
   "..\nimi\dist\WebView2Loader.dll",
   "..\nimi\mygo\WebView2Loader.dll"
 ) | Where-Object { $_ -and (Test-Path $_) }

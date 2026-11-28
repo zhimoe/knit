@@ -237,9 +237,9 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.5.0</string>
+  <string>0.6.0</string>
   <key>CFBundleVersion</key>
-  <string>5</string>
+  <string>6</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
@@ -269,7 +269,14 @@ STAGING="$(mktemp -d)"
 cp -R "$APP_DIR" "$STAGING/"
 ln -s /Applications "$STAGING/Applications"
 rm -f "$DMG_PATH"
-hdiutil create -volname "Knit" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH" >/dev/null
+for attempt in 1 2 3 4; do
+  if hdiutil create -volname "Knit" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH" >/dev/null 2>&1; then
+    break
+  fi
+  sleep "$attempt"
+  rm -f "$DMG_PATH"
+done
+test -f "$DMG_PATH" || hdiutil create -volname "Knit" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH" >/dev/null
 rm -rf "$STAGING"
 
 echo ""

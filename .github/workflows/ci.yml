@@ -1,0 +1,126 @@
+name: macOS & Linux CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout knit
+        uses: actions/checkout@v4
+        with:
+          path: knit
+
+      - name: Checkout nimi v0.2.0+
+        uses: actions/checkout@v4
+        with:
+          repository: zhimoe/nimi
+          ref: main
+          path: nimi
+
+      - name: Install libgit2
+        run: brew list libgit2 >/dev/null 2>&1 || brew install libgit2
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Nim 2.4.2
+        uses: jiro4989/setup-nim-action@v2.3.1
+        with:
+          nim-version: '2.4.2'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & typecheck frontend
+        working-directory: knit/web
+        run: |
+          bun run build
+          bunx -p typescript tsc --noEmit
+
+      - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
+        working-directory: knit
+        run: |
+          git config --global user.name "knit-ci"
+          git config --global user.email "ci@knit.local"
+          nim c -r --hints:off --path:../nimi/src tests/test_all.nim
+
+      - name: Run atomicArc IPC + event stress smoke on WKWebView
+        working-directory: knit
+        run: |
+          SMOKE_OUT="$(mktemp)"
+          nim c -d:release --hints:off --path:../nimi/src -o:dist/repro scripts/repro_nimi_ipc.nim
+          NIMI_SMOKE_OUT="$SMOKE_OUT" ./dist/repro --smoke
+          cat "$SMOKE_OUT"
+          grep -q "calls=60" "$SMOKE_OUT"
+
+      - name: Package Knit.app & DMG and run real WKWebView smoke
+        working-directory: knit
+        run: ./scripts/build-macos-app.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knit-macos-dmg
+          path: knit/dist/Knit-macos-*.dmg
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout knit
+        uses: actions/checkout@v4
+        with:
+          path: knit
+
+      - name: Checkout nimi v0.2.0+
+        uses: actions/checkout@v4
+        with:
+          repository: zhimoe/nimi
+          ref: main
+          path: nimi
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgit2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Nim 2.4.2
+        uses: jiro4989/setup-nim-action@v2.3.1
+        with:
+          nim-version: '2.4.2'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & typecheck frontend
+        working-directory: knit/web
+        run: |
+          bun run build
+          bunx -p typescript tsc --noEmit
+
+      - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
+        working-directory: knit
+        run: |
+          git config --global user.name "knit-ci"
+          git config --global user.email "ci@knit.local"
+          nim c -r --hints:off --path:../nimi/src tests/test_all.nim
+
+      - name: Build & smoke test Linux WebKitGTK binary
+        working-directory: knit
+        run: |
+          mkdir -p dist
+          nim c -d:release -d:knitEmbedWeb --hints:off --path:../nimi/src -o:dist/knit src/main.nim
+          SMOKE_OUT="$(mktemp)"
+          WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            NIMI_SMOKE_OUT="$SMOKE_OUT" xvfb-run -a ./dist/knit --smoke
+          cat "$SMOKE_OUT"
+          grep -q "first_paint" "$SMOKE_OUT"

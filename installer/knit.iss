@@ -5,7 +5,7 @@
 ; user git repositories and `.git/knit/` data are NEVER touched.
 
 #define MyAppName "knit"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.6.0"
 #define MyAppPublisher "zhimoe"
 #define MyAppId "com.zhimoe.knit"
 #define MyAppExeName "knit.exe"
