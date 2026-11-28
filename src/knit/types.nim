@@ -1,7 +1,7 @@
 ## Wire types shared by the host services. Field names are camelCase on the wire
 ## (see docs/06-data-model.md); the TypeScript side mirrors these exactly.
 
-import std/[json, strutils, sha1]
+import std/[bitops, json, strutils]
 
 type
   Dirty* = object
@@ -136,12 +136,77 @@ proc normalizePath*(path: string): string =
   while result.len > 1 and result[^1] == '/':
     result.setLen(result.len - 1)
 
+proc sha1Hex*(data: string): string =
+  ## Pure-Nim FIPS 180-4 SHA-1 digest (40 lowercase hex chars), avoiding the
+  ## deprecated `std/sha1` module while preserving exact `repoId` compatibility.
+  var
+    h0 = 0x67452301'u32
+    h1 = 0xEFCDAB89'u32
+    h2 = 0x98BADCFE'u32
+    h3 = 0x10325476'u32
+    h4 = 0xC3D2E1F0'u32
+  let bitLen = uint64(data.len) * 8'u64
+  let rem = (data.len + 1) mod 64
+  let padZeros = if rem <= 56: 56 - rem else: 120 - rem
+  var msg = newSeq[uint8](data.len + 1 + padZeros + 8)
+  for i in 0 ..< data.len:
+    msg[i] = uint8(ord(data[i]))
+  msg[data.len] = 0x80'u8
+  let lenOffset = msg.len - 8
+  for i in 0 ..< 8:
+    msg[lenOffset + i] = uint8((bitLen shr ((7 - i) * 8)) and 0xFF'u64)
+
+  var w: array[80, uint32]
+  var base = 0
+  while base < msg.len:
+    for i in 0 ..< 16:
+      let p = base + i * 4
+      w[i] = (uint32(msg[p]) shl 24) or (uint32(msg[p + 1]) shl 16) or
+             (uint32(msg[p + 2]) shl 8) or uint32(msg[p + 3])
+    for i in 16 ..< 80:
+      w[i] = rotateLeftBits(w[i - 3] xor w[i - 8] xor w[i - 14] xor w[i - 16], 1)
+    var
+      a = h0
+      b = h1
+      c = h2
+      d = h3
+      e = h4
+    for i in 0 ..< 80:
+      var f, k: uint32
+      if i < 20:
+        f = (b and c) or ((not b) and d)
+        k = 0x5A827999'u32
+      elif i < 40:
+        f = b xor c xor d
+        k = 0x6ED9EBA1'u32
+      elif i < 60:
+        f = (b and c) or (b and d) or (c and d)
+        k = 0x8F1BBCDC'u32
+      else:
+        f = b xor c xor d
+        k = 0xCA62C1D6'u32
+      let temp = rotateLeftBits(a, 5) + f + e + k + w[i]
+      e = d
+      d = c
+      c = rotateLeftBits(b, 30)
+      b = a
+      a = temp
+    h0 += a
+    h1 += b
+    h2 += c
+    h3 += d
+    h4 += e
+    base += 64
+
+  result = (toHex(h0, 8) & toHex(h1, 8) & toHex(h2, 8) &
+            toHex(h3, 8) & toHex(h4, 8)).toLowerAscii()
+
 proc repoId*(path: string): string =
   ## docs/06 §1: sha1 of the normalized path, first 12 hex chars, lowercased.
   ## Windows is case-insensitive, so fold case before hashing.
   let key = when defined(windows): normalizePath(path).toLowerAscii()
             else: normalizePath(path)
-  ($secureHash(key))[0 ..< 12].toLowerAscii()
+  sha1Hex(key)[0 ..< 12]
 
 proc langOf*(name: string): string =
   case name

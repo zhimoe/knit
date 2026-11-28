@@ -1,10 +1,16 @@
 {
-  "name": "knit",
+  "name": "Knit",
   "slug": "knit",
   "identifier": "com.zhimoe.knit",
-  "version": "0.1.0",
+  "version": "0.6.0",
   "main": "src/main.nim",
+  "bindings": "web/src/nimi-generated.ts",
   "out": "dist",
+  "mm": "atomicArc",
+  "nimFlags": ["-d:knitEmbedWeb"],
+  "beforeBuildCommand": "cd web && bun run build",
+  "devCommand": "cd web && bun run dev",
+  "watchDirs": ["web/dist"],
   "resources": ["web/dist"],
   "icon": "resources/icon.png"
 }

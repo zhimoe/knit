@@ -1,17 +1,15 @@
 ## Rolling redacted file logger (docs/03 §9, docs/07 M5.7, AGENTS.md §2).
 ##
-## Writes to `<dataDir>/logs/knit.log` (5 rotating files × 2 MB).
-## Strictly redacts repository paths (replaced with `repo#<id>`), root paths,
-## bearer/API tokens, and truncates long lines so diff content or full commit
-## messages never hit disk.
+## Built on top of `nimi/log` primitives while preserving Knit's `repoId` path
+## hashing (`path#<repoId>`) and `<dataDir>/logs/knit.log` layout.
 
 import std/[locks, os, strutils, times]
 
+import nimi/log as nimilog
+
 import ./[store, types]
 
-type
-  LogLevel* = enum
-    llError = 0, llWarn = 1, llInfo = 2, llDebug = 3
+export nimilog.LogLevel, nimilog.parseLogLevel, nimilog.safeEcho
 
 const
   MaxLogBytes* = 2 * 1024 * 1024
@@ -20,27 +18,8 @@ const
 var logLock: Lock
 initLock(logLock)
 
-proc parseLogLevel*(name: string): LogLevel =
-  case name.toLowerAscii().strip()
-  of "error": llError
-  of "warn", "warning": llWarn
-  of "debug": llDebug
-  else: llInfo
-
-proc redactTokens(s: string): string =
-  ## Strip common secret/token shapes before anything reaches disk.
-  result = s
-  for prefix in ["ghp_", "gho_", "github_pat_", "sk-", "xoxb-", "xoxp-", "Bearer "]:
-    var pos = result.find(prefix)
-    while pos >= 0:
-      var stop = pos + prefix.len
-      while stop < result.len and result[stop] notin {' ', '\t', '\n', '\r', '"', '\'', '&', ';'}:
-        inc stop
-      result = result[0 ..< pos] & prefix & "[REDACTED]" & result[stop .. ^1]
-      pos = result.find(prefix, pos + prefix.len + 10)
-
 proc redact*(message: string, sensitivePaths: openArray[string] = []): string =
-  ## Replace known filesystem paths with stable hashes and redact tokens.
+  ## Replace known filesystem paths with stable `repoId` hashes and redact tokens.
   result = message.replace('\\', '/')
   for p in sensitivePaths:
     let norm = normalizePath(p)
@@ -49,7 +28,7 @@ proc redact*(message: string, sensitivePaths: openArray[string] = []): string =
   let home = normalizePath(getHomeDir())
   if home.len >= 3:
     result = result.replace(home, "~")
-  result = redactTokens(result)
+  result = nimilog.redactTokens(result)
   if result.len > 400:
     result = result[0 ..< 400] & "…"
 
@@ -113,3 +92,20 @@ proc logWarn*(scope, message: string, sensitivePaths: openArray[string] = []) =
 
 proc logError*(scope, message: string, sensitivePaths: openArray[string] = []) =
   writeLog(llError, scope, message, sensitivePaths)
+
+proc writeKnitCrashLog*(stage, detail: string): string =
+  ## Write a redacted fatal crash dump to `<dataDir>/crash.log` first, falling
+  ## back to `nimi/log.writeCrashLog`.
+  let stamp = now().utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'")
+  let body = stamp & " [FATAL] " & stage & "\n" & nimilog.redactTokens(detail) & "\n\n"
+  try:
+    let primary = ensureDataDir() / "crash.log"
+    createDir(primary.parentDir)
+    let f = open(primary, fmAppend)
+    try:
+      f.write(body)
+    finally:
+      f.close()
+    return primary
+  except CatchableError:
+    return nimilog.writeCrashLog(stage, detail, "knit")

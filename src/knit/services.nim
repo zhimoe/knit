@@ -5,7 +5,7 @@
 ## Writes are serialised through one global lock. That is stricter than the
 ## per-repo FIFO in docs/03 §2 (and safe for a single user); reads stay parallel.
 
-import std/[algorithm, json, locks, monotimes, os, sha1, strutils, times]
+import std/[algorithm, json, locks, monotimes, os, strutils, times]
 
 import nimi
 
@@ -184,11 +184,15 @@ type
     nextIdx: int
     count: int
     cancelled: ptr bool
+    callCtx: IpcCallContext
     slots: ptr UncheckedArray[StatusSlot]
+
+proc isPoolCancelled(ctx: ptr StatusPoolCtx): bool {.inline.} =
+  ctx.callCtx.isCancelled or (ctx.cancelled != nil and ctx.cancelled[])
 
 proc statusPoolWorker(ctx: ptr StatusPoolCtx) {.thread.} =
   while true:
-    if ctx.cancelled[]:
+    if isPoolCancelled(ctx):
       return
     acquire(ctx.lock)
     let idx = ctx.nextIdx
@@ -197,6 +201,9 @@ proc statusPoolWorker(ctx: ptr StatusPoolCtx) {.thread.} =
       return
     ctx.nextIdx = idx + 1
     release(ctx.lock)
+
+    if isPoolCancelled(ctx):
+      return
 
     let slot = addr ctx.slots[idx]
     var repoPath = newString(slot.pathLen)
@@ -221,9 +228,10 @@ proc statusPoolWorker(ctx: ptr StatusPoolCtx) {.thread.} =
         slot.jsonPtr = buf
         slot.jsonLen = encoded.len
 
-proc statusBatch*(paths: seq[string], cancelled: ptr bool = nil): seq[JsonNode] =
+proc statusBatch*(paths: seq[string], cancelled: ptr bool = nil,
+                  callCtx: IpcCallContext = IpcCallContext()): seq[JsonNode] =
   ## Run `statusOf` across up to 8 worker threads (docs/01 §4, docs/03 §2).
-  if paths.len == 0:
+  if paths.len == 0 or callCtx.isCancelled or (cancelled != nil and cancelled[]):
     return @[]
   if paths.len == 1:
     let stripe = lockIndexForRepo(paths[0])
@@ -244,6 +252,7 @@ proc statusBatch*(paths: seq[string], cancelled: ptr bool = nil): seq[JsonNode] 
     nextIdx: 0,
     count: paths.len,
     cancelled: cancelPtr,
+    callCtx: callCtx,
     slots: cast[ptr UncheckedArray[StatusSlot]](addr slots[0]),
   )
   initLock(ctx.lock)
@@ -275,8 +284,7 @@ proc statusWork(args: string, context: IpcCallContext): string =
       let started = getMonoTime()
       if context.isCancelled:
         return errEnvelope("timeout", "状态刷新已取消")
-      var cancelFlag = false
-      let nodes = statusBatch(paths, addr cancelFlag)
+      let nodes = statusBatch(paths, callCtx = context)
       if context.isCancelled:
         return errEnvelope("timeout", "状态刷新已取消")
       var outRepos = newJArray()
@@ -421,8 +429,7 @@ proc blobsDir(): string =
 proc newBlobToken(): string =
   inc tokenCounter
   let seed = $getTime().toUnix & ":" & $getMonoTime().ticks & ":" & $tokenCounter
-  var hash = $secureHash(seed)
-  "b" & hash[0 ..< 8].toLowerAscii()
+  "b" & sha1Hex(seed)[0 ..< 8]
 
 proc cleanOldBlobs() =
   let dir = blobsDir()
@@ -1189,7 +1196,7 @@ proc newHandId(): string =
   const chars = "0123456789abcdefghijklmnopqrstuvwxyz"
   inc tokenCounter
   let seed = $getTime().toUnix & ":" & $getMonoTime().ticks & ":" & $tokenCounter
-  let h = $secureHash(seed)
+  let h = sha1Hex(seed)
   result = "h"
   for i in 0 ..< 6:
     let v = (ord(h[i * 2]) * 16 + ord(h[i * 2 + 1])) mod chars.len

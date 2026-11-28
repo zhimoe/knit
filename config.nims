@@ -1,8 +1,6 @@
-# Nimi's background IPC channel is unstable under ARC/ORC with Nim 2.4.2:
-# repeated calls corrupt the heap (minimal repro: one background method called
-# every 300 ms). refc deep-copies channel messages and is stable; revisit once
-# the framework's sink/channel ownership is fixed. Registered in docs/03 §7.1.
---mm:refc
+# Nimi v0.2.0 uses a GC-free SharedQueue for cross-thread IPC & page events,
+# so Knit runs natively under thread-safe ARC (`--mm:atomicArc --threads:on`).
+--mm:atomicArc
 --threads:on
 
 import std/strutils
