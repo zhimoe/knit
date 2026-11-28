@@ -3,7 +3,7 @@
 // Boot flow: Shell.getState → Agent.config → Repo.cached (instant paint + Shell.ready)
 // → Repo.scan → Repo.status → Log.list + Log.files + Repo.changes.
 
-import { api, installEventBridge, IpcError, onEvent } from './api';
+import { api, installEventBridge, IpcError, isAbortError, onEvent } from './api';
 import type {
   AgentConfig,
   AgentExitEvent,
@@ -364,6 +364,7 @@ const state: AppState = {
 };
 
 const diffRequest = { value: 0 };
+let diffAbort: AbortController | null = null;
 const watchRefreshed = new Map<string, number>();
 
 // --- DOM & feedback helpers -----------------------------------------------
@@ -1396,6 +1397,9 @@ async function openCommitDiff(file: FileEntry): Promise<void> {
   if (!repo || (!commit && !compare)) return;
   const token = repoToken;
   const request = ++diffRequest.value;
+  diffAbort?.abort();
+  const controller = new AbortController();
+  diffAbort = controller;
   state.selectedFile = file;
   state.blame = null;
   state.diff = null;
@@ -1406,8 +1410,23 @@ async function openCommitDiff(file: FileEntry): Promise<void> {
   try {
     const contextLines = state.expanded[diffKey('commit', changeKey(file))] ? 500 : 3;
     const result = compare
-      ? await api.diffRange(repo.path, compare.base.hash, compare.head.hash, file.path, state.ignoreWhitespace, contextLines)
-      : await api.diffCommit(repo.path, commit!.hash, file.path, state.ignoreWhitespace, contextLines);
+      ? await api.diffRange(
+          repo.path,
+          compare.base.hash,
+          compare.head.hash,
+          file.path,
+          state.ignoreWhitespace,
+          contextLines,
+          controller.signal,
+        )
+      : await api.diffCommit(
+          repo.path,
+          commit!.hash,
+          file.path,
+          state.ignoreWhitespace,
+          contextLines,
+          controller.signal,
+        );
     if (token !== repoToken || request !== diffRequest.value) return;
     state.diff = await api.fullDiff(result.diff);
     if ((state.diff.binary || IMAGE_EXT_RE.test(file.path)) && IMAGE_EXT_RE.test(file.path)) {
@@ -1423,6 +1442,7 @@ async function openCommitDiff(file: FileEntry): Promise<void> {
       }
     }
   } catch (error) {
+    if (isAbortError(error)) return;
     report(error);
     state.diff = null;
   } finally {
@@ -1463,6 +1483,9 @@ async function loadChangeDiff(file: FileEntry): Promise<void> {
   if (!repo) return;
   const token = repoToken;
   const request = ++diffRequest.value;
+  diffAbort?.abort();
+  const controller = new AbortController();
+  diffAbort = controller;
   state.blame = null;
   state.changeDiff = null;
   state.selectedDiffLines = new Set();
@@ -1479,6 +1502,7 @@ async function loadChangeDiff(file: FileEntry): Promise<void> {
       file.untracked === true,
       state.ignoreWhitespace,
       state.expanded[diffKey('workdir', changeKey(file))] ? 500 : 3,
+      controller.signal,
     );
     if (token !== repoToken || request !== diffRequest.value) return;
     state.changeDiff = await api.fullDiff(result.diff);
@@ -1494,6 +1518,7 @@ async function loadChangeDiff(file: FileEntry): Promise<void> {
       }
     }
   } catch (error) {
+    if (isAbortError(error)) return;
     report(error);
     state.changeDiff = null;
   } finally {
@@ -3145,18 +3170,6 @@ async function sendTerminalInput(): Promise<void> {
 
 function installHostEvents(): void {
   installEventBridge();
-
-  // Drain worker-thread events (git:command, agent:*) on the UI thread without
-  // cross-thread GC sharing in Nim refc. Fast while agent/terminal runs, gentle otherwise.
-  let pollBusy = false;
-  window.setInterval(() => {
-    if (pollBusy) return;
-    if (!state.agentRunning && !state.termSession && state.tab !== 'console') return;
-    pollBusy = true;
-    void api.pollEvents().finally(() => {
-      pollBusy = false;
-    });
-  }, 150);
 
   onEvent('repo:changed', (raw) => {
     const ev = raw as RepoChangedEvent;

@@ -190,13 +190,19 @@ const parseArg = (raw) => {
     return v ?? {};
   } catch { return {}; }
 };
+const harnessListeners = new Map();
 const emit = (name, payload) => {
+  const list = harnessListeners.get(name);
+  if (list && list.length) {
+    for (const fn of list) fn(payload);
+    return;
+  }
   if (window.knitEvent) window.knitEvent(name, JSON.stringify(payload));
 };
 
 window.nimi = {
   async call(method, arg) {
-    if (method === 'Shell.version') return 'knit 0.5.0 (harness)';
+    if (method === 'Shell.version') return 'knit 0.6.0 (harness)';
     if (method === 'Shell.getState') {
       return JSON.stringify({
         root: '/Users/zhimoe/code', scanDepth: 4,
@@ -281,7 +287,20 @@ window.nimi = {
     if (method === 'Agent.write' || method === 'Agent.stop' || method === 'Agent.restore') return env({ ok: true });
     throw new Error('harness: 未实现的调用 ' + method);
   },
-  on() {},
+  async stream(method, opts) {
+    const args = Array.isArray(opts?.args) ? opts.args : [];
+    return this.call(method, ...args);
+  },
+  reportError() {},
+  on(name, fn) {
+    const list = harnessListeners.get(name) || [];
+    list.push(fn);
+    harnessListeners.set(name, list);
+    return () => {
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    };
+  },
 };
 </script>
 <script defer src="../dist/main.js"></script>

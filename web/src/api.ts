@@ -1,8 +1,9 @@
-// Typed wrappers over nimi's IPC bridge (docs/03 §3).
+// Typed wrappers over Nimi v0.2.0's IPC bridge (docs/03 §3).
 //
-// Background methods (`Repo.*`, `Log.*`, `Diff.*`, …) take one JSON-string
-// argument and resolve with `{ok, data} | {ok, error}`. Sync methods
-// (`Shell.*`) are plain typed calls on the UI thread.
+// Background methods (`Repo.*`, `Log.*`, `Diff.*`, …) run on Nimi's GC-free
+// worker pool, support AbortSignal cancellation via `window.nimi.stream`, and
+// resolve with `{ok, data} | {ok, error}`. Host events arrive in real time via
+// `window.nimi.on` without polling.
 
 import type {
   AgentConfig,
@@ -37,15 +38,12 @@ import type {
   WorktreeInfo,
 } from './types';
 
-interface NimiBridge {
-  call(method: string, ...args: unknown[]): Promise<unknown>;
-  on(name: string, fn: (payload: unknown) => void): void;
-}
+import type { NimiBridge, StreamOptions } from './nimi-runtime';
+
+export type { StreamOptions };
 
 declare global {
   interface Window {
-    nimi: NimiBridge;
-    mygo?: NimiBridge;
     knitEvent?: (name: string, payloadJson: string) => void;
   }
 }
@@ -58,18 +56,6 @@ function bridge(): NimiBridge {
   return b;
 }
 
-async function callEnvelope<T>(method: string, args: unknown): Promise<T> {
-  const raw = await bridge().call(method, JSON.stringify(args));
-  if (typeof raw !== 'object' || raw === null) throw new Error(`${method}: 返回值不是对象`);
-  const envelope = raw as Envelope<T>;
-  if (!('ok' in envelope)) throw new Error(`${method}: 缺少 ok 字段`);
-  if (envelope.ok === false) {
-    const { message, hint } = envelope.error;
-    throw new IpcError(envelope.error.kind, hint ? `${message}（${hint}）` : message);
-  }
-  return envelope.data;
-}
-
 export class IpcError extends Error {
   constructor(
     public kind: string,
@@ -80,17 +66,44 @@ export class IpcError extends Error {
   }
 }
 
+export function isAbortError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return true;
+  if (error instanceof IpcError && error.kind === 'cancelled') return true;
+  if (error instanceof Error && /cancelled|aborted/i.test(error.message)) return true;
+  return false;
+}
+
+async function callEnvelope<T>(method: string, args: unknown, signal?: AbortSignal): Promise<T> {
+  const b = bridge();
+  const wireArg = JSON.stringify(args);
+  const raw =
+    signal && typeof b.stream === 'function'
+      ? await b.stream(method, { args: [wireArg], signal })
+      : await b.call(method, wireArg);
+  if (typeof raw !== 'object' || raw === null) throw new Error(`${method}: 返回值不是对象`);
+  const envelope = raw as Envelope<T>;
+  if (!('ok' in envelope)) throw new Error(`${method}: 缺少 ok 字段`);
+  if (envelope.ok === false) {
+    const { message, hint } = envelope.error;
+    throw new IpcError(envelope.error.kind, hint ? `${message}（${hint}）` : message);
+  }
+  return envelope.data;
+}
+
 async function guard<T>(label: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
+    if (isAbortError(error)) {
+      throw new IpcError('cancelled', `${label} 已取消`);
+    }
     if (error instanceof IpcError) throw error;
     throw new IpcError('internal', `${label} 失败：${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-const call = <T>(method: string, args: unknown): Promise<T> =>
-  guard(method, () => callEnvelope<T>(method, args));
+const call = <T>(method: string, args: unknown, signal?: AbortSignal): Promise<T> =>
+  guard(method, () => callEnvelope<T>(method, args, signal));
 
 export const api = {
   version: () => guard('Shell.version', () => bridge().call('Shell.version') as Promise<string>),
@@ -142,33 +155,23 @@ export const api = {
     }),
 
   jsError: (message: string) => {
-    // Never make a synchronous bridge call from inside a knitEvent eval:
-    // deferring keeps the native call out of the eval's re-entrant path.
     window.setTimeout(() => {
       try {
-        void bridge().call('Shell.jsError', message).catch(() => undefined);
+        const b = bridge();
+        if (typeof b.reportError === 'function') {
+          b.reportError(message);
+        } else {
+          void b.call('Shell.jsError', message).catch(() => undefined);
+        }
       } catch {
         /* the bridge can be gone during shutdown */
       }
     }, 0);
   },
 
-  pollEvents: async (): Promise<void> => {
-    try {
-      const raw = await bridge().call('Shell.pollEvents');
-      if (typeof raw !== 'string' || raw === '[]') return;
-      const items = JSON.parse(raw) as { name: string; payload: string }[];
-      for (const item of items) {
-        window.knitEvent?.(item.name, item.payload);
-      }
-    } catch {
-      /* ignore transient poll errors */
-    }
-  },
-
   scan: (args: { root: string; excludeGlobs: string[]; scanDepth: number }) => call<ScanResult>('Repo.scan', args),
 
-  status: (paths: string[]) => call<StatusResult>('Repo.status', { paths }),
+  status: (paths: string[], signal?: AbortSignal) => call<StatusResult>('Repo.status', { paths }, signal),
 
   cached: (root: string) => call<Repo[]>('Repo.cached', { root }),
 
@@ -196,8 +199,14 @@ export const api = {
 
   reflog: (path: string, limit = 80) => call<{ entries: ReflogEntry[] }>('Log.reflog', { path, limit }),
 
-  diffCommit: (path: string, hash: string, file: string, ignoreWhitespace = false, contextLines = 3) =>
-    call<DiffResult>('Diff.commit', { path, hash, file, ignoreWhitespace, contextLines }),
+  diffCommit: (
+    path: string,
+    hash: string,
+    file: string,
+    ignoreWhitespace = false,
+    contextLines = 3,
+    signal?: AbortSignal,
+  ) => call<DiffResult>('Diff.commit', { path, hash, file, ignoreWhitespace, contextLines }, signal),
 
   diffRange: (
     path: string,
@@ -206,7 +215,8 @@ export const api = {
     file: string,
     ignoreWhitespace = false,
     contextLines = 3,
-  ) => call<DiffResult>('Diff.range', { path, base, head, file, ignoreWhitespace, contextLines }),
+    signal?: AbortSignal,
+  ) => call<DiffResult>('Diff.range', { path, base, head, file, ignoreWhitespace, contextLines }, signal),
 
   diffImage: (
     path: string,
@@ -221,7 +231,8 @@ export const api = {
     untracked: boolean,
     ignoreWhitespace = false,
     contextLines = 3,
-  ) => call<DiffResult>('Diff.workdir', { path, file, staged, untracked, ignoreWhitespace, contextLines }),
+    signal?: AbortSignal,
+  ) => call<DiffResult>('Diff.workdir', { path, file, staged, untracked, ignoreWhitespace, contextLines }, signal),
 
   diffChunk: (token: string, index: number) => call<ChunkResult>('Diff.chunk', { token, index }),
 
@@ -393,6 +404,15 @@ export const api = {
   async fullDiff(diff: DiffFile): Promise<DiffFile> {
     if (!diff.truncated || !diff.token) return diff;
     if (diff.hunks.length > 0) return diff;
+    // Fast path via Nimi v0.2.0 mounted `/blobs` VFS when available; fall back to `Diff.chunk`.
+    try {
+      const resp = await fetch(`/blobs/${diff.token}.json`);
+      if (resp.ok) {
+        return (await resp.json()) as DiffFile;
+      }
+    } catch {
+      /* fallback to chunk RPC in offline harness or older schemes */
+    }
     let text = '';
     const count = diff.chunks ?? 0;
     for (let index = 0; index < count; index += 1) {
@@ -405,9 +425,19 @@ export const api = {
 
 // --- events ---------------------------------------------------------------
 
-type EventName = 'repo:changed' | 'git:command' | 'agent:started' | 'agent:queued' | 'agent:output' | 'agent:exit';
+const EVENT_NAMES = [
+  'repo:changed',
+  'git:command',
+  'agent:started',
+  'agent:queued',
+  'agent:output',
+  'agent:exit',
+] as const;
+
+type EventName = (typeof EVENT_NAMES)[number];
 type Handler = (payload: unknown) => void;
 const handlers = new Map<EventName, Set<Handler>>();
+let bridgeInstalled = false;
 
 export function onEvent(name: EventName, handler: Handler): void {
   let set = handlers.get(name);
@@ -418,23 +448,43 @@ export function onEvent(name: EventName, handler: Handler): void {
   set.add(handler);
 }
 
-export function installEventBridge(): void {
-  window.knitEvent = (name: string, payloadJson: string) => {
-    const set = handlers.get(name as EventName);
-    if (!set) return;
-    let payload: unknown;
+function dispatchHostEvent(name: EventName, rawPayload: unknown): void {
+  const set = handlers.get(name);
+  if (!set || set.size === 0) return;
+  let payload: unknown = rawPayload;
+  if (typeof rawPayload === 'string') {
     try {
-      payload = JSON.parse(payloadJson);
+      payload = JSON.parse(rawPayload);
     } catch {
-      payload = payloadJson;
+      payload = rawPayload;
     }
-    for (const handler of set) {
-      try {
-        handler(payload);
-      } catch (error) {
-        console.error('knit event handler failed', name, error);
+  }
+  for (const handler of set) {
+    try {
+      handler(payload);
+    } catch (error) {
+      console.error('knit event handler failed', name, error);
+    }
+  }
+}
+
+export function installEventBridge(): void {
+  if (bridgeInstalled) return;
+  bridgeInstalled = true;
+  // Subscribe to Nimi v0.2.0 native host -> page push events (`window.nimi.on`).
+  try {
+    const b = window.nimi ?? window.mygo;
+    if (b && typeof b.on === 'function') {
+      for (const name of EVENT_NAMES) {
+        b.on(name, (payload) => dispatchHostEvent(name, payload));
       }
     }
+  } catch {
+    /* ignore in pure unit environments without window.nimi */
+  }
+  // Keep `window.knitEvent` compatibility for offline UI test harness (`web/test/harness.html`).
+  window.knitEvent = (name: string, payloadJson: string) => {
+    dispatchHostEvent(name as EventName, payloadJson);
   };
 }
 
