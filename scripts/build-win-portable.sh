@@ -35,7 +35,7 @@ command -v zig >/dev/null || { echo "error: zig not found" >&2; exit 1; }
 command -v nim >/dev/null || { echo "error: nim not found" >&2; exit 1; }
 
 echo "[1/4] Building frontend (web/dist)..."
-(cd web && bun run build && npx tsc --noEmit)
+(cd web && bun run build && bunx -p typescript tsc --noEmit)
 
 CC_DIR="$(mktemp -d)"
 CACHE_DIR="$(mktemp -d)"

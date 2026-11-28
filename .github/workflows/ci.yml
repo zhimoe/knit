@@ -11,8 +11,8 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    runs-on: macos-15
+    timeout-minutes: 25
     steps:
       - name: Checkout knit
         uses: actions/checkout@v4
@@ -54,6 +54,7 @@ jobs:
       - name: Run atomicArc IPC + event stress smoke on WKWebView
         working-directory: knit
         run: |
+          mkdir -p dist
           SMOKE_OUT="$(mktemp)"
           nim c -d:release --hints:off --path:../nimi/src -o:dist/repro scripts/repro_nimi_ipc.nim
           NIMI_SMOKE_OUT="$SMOKE_OUT" ./dist/repro --smoke
@@ -62,7 +63,11 @@ jobs:
 
       - name: Package Knit.app & DMG and run real WKWebView smoke
         working-directory: knit
-        run: ./scripts/build-macos-app.sh
+        run: |
+          ./scripts/build-macos-app.sh
+          for dmg in dist/Knit-macos-*.dmg; do
+            hdiutil verify "$dmg" || (sleep 2 && hdiutil verify "$dmg")
+          done
 
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
@@ -71,8 +76,8 @@ jobs:
           path: knit/dist/Knit-macos-*.dmg
 
   linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - name: Checkout knit
         uses: actions/checkout@v4
@@ -90,7 +95,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgit2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+            libgit2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libnotify-dev \
+            libglib2.0-bin xvfb xauth dbus dbus-x11 fonts-dejavu-core \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -114,13 +121,20 @@ jobs:
           git config --global user.email "ci@knit.local"
           nim c -r --hints:off --path:../nimi/src tests/test_all.nim
 
-      - name: Build & smoke test Linux WebKitGTK binary
+      - name: Build & smoke test Linux WebKitGTK binary + atomicArc IPC stress
         working-directory: knit
         run: |
           mkdir -p dist
+          nim c -d:release --hints:off --path:../nimi/src -o:dist/repro scripts/repro_nimi_ipc.nim
+          REPRO_OUT="$(mktemp)"
+          WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            NIMI_SMOKE_OUT="$REPRO_OUT" xvfb-run -a dbus-run-session -- ./dist/repro --smoke
+          cat "$REPRO_OUT"
+          grep -q "calls=60" "$REPRO_OUT"
+
           nim c -d:release -d:knitEmbedWeb --hints:off --path:../nimi/src -o:dist/knit src/main.nim
           SMOKE_OUT="$(mktemp)"
           WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
-            NIMI_SMOKE_OUT="$SMOKE_OUT" xvfb-run -a ./dist/knit --smoke
+            NIMI_SMOKE_OUT="$SMOKE_OUT" xvfb-run -a dbus-run-session -- ./dist/knit --smoke
           cat "$SMOKE_OUT"
           grep -q "first_paint" "$SMOKE_OUT"

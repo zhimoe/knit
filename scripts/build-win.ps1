@@ -16,7 +16,7 @@ Set-Location $Root
 Write-Host "[1/4] Building frontend..."
 Push-Location web
 bun run build
-npx tsc --noEmit
+bunx -p typescript tsc --noEmit
 Pop-Location
 
 Write-Host "[2/4] Compiling knit.exe (static libgit2, --mm:atomicArc --threads:on)..."

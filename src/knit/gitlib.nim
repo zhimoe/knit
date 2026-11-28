@@ -16,21 +16,36 @@ when defined(knitLibgit2):
   const hdr = "<git2.h>"
 
   type
-    GitRepository = ptr object
-    GitStatusList = ptr object
-    GitRevwalk = ptr object
-    GitCommit = ptr object
-    GitReference = ptr object
-    GitReferenceIterator = ptr object
-    GitObject = ptr object
-    GitTree = ptr object
-    GitTreeEntry = ptr object
-    GitBlob = ptr object
-    GitDiff = ptr object
-    GitPatch = ptr object
-    GitBlame = ptr object
-    GitWorktree = ptr object
-    GitIndex = ptr object
+    GitRepositoryObj {.importc: "git_repository", header: hdr, incompleteStruct.} = object
+    GitRepository = ptr GitRepositoryObj
+    GitStatusListObj {.importc: "git_status_list", header: hdr, incompleteStruct.} = object
+    GitStatusList = ptr GitStatusListObj
+    GitRevwalkObj {.importc: "git_revwalk", header: hdr, incompleteStruct.} = object
+    GitRevwalk = ptr GitRevwalkObj
+    GitCommitObj {.importc: "git_commit", header: hdr, incompleteStruct.} = object
+    GitCommit = ptr GitCommitObj
+    GitReferenceObj {.importc: "git_reference", header: hdr, incompleteStruct.} = object
+    GitReference = ptr GitReferenceObj
+    GitReferenceIteratorObj {.importc: "git_reference_iterator", header: hdr, incompleteStruct.} = object
+    GitReferenceIterator = ptr GitReferenceIteratorObj
+    GitObjectObj {.importc: "git_object", header: hdr, incompleteStruct.} = object
+    GitObject = ptr GitObjectObj
+    GitTreeObj {.importc: "git_tree", header: hdr, incompleteStruct.} = object
+    GitTree = ptr GitTreeObj
+    GitTreeEntryObj {.importc: "git_tree_entry", header: hdr, incompleteStruct.} = object
+    GitTreeEntry = ptr GitTreeEntryObj
+    GitBlobObj {.importc: "git_blob", header: hdr, incompleteStruct.} = object
+    GitBlob = ptr GitBlobObj
+    GitDiffObj {.importc: "git_diff", header: hdr, incompleteStruct.} = object
+    GitDiff = ptr GitDiffObj
+    GitPatchObj {.importc: "git_patch", header: hdr, incompleteStruct.} = object
+    GitPatch = ptr GitPatchObj
+    GitBlameObj {.importc: "git_blame", header: hdr, incompleteStruct.} = object
+    GitBlame = ptr GitBlameObj
+    GitWorktreeObj {.importc: "git_worktree", header: hdr, incompleteStruct.} = object
+    GitWorktree = ptr GitWorktreeObj
+    GitIndexObj {.importc: "git_index", header: hdr, incompleteStruct.} = object
+    GitIndex = ptr GitIndexObj
 
     GitOid {.importc: "git_oid", header: hdr, bycopy.} = object
       id: array[20, uint8]
@@ -273,7 +288,7 @@ when defined(knitLibgit2):
 
   proc git_blob_lookup(outBlob: ptr GitBlob, repo: GitRepository,
       id: ptr GitOid): cint {.importc, header: hdr.}
-  proc git_blob_rawcontent(blob: GitBlob): cstring {.importc, header: hdr.}
+  proc git_blob_rawcontent(blob: GitBlob): pointer {.importc, header: hdr.}
   proc git_blob_rawsize(blob: GitBlob): int64 {.importc, header: hdr.}
   proc git_blob_is_binary(blob: GitBlob): cint {.importc, header: hdr.}
   proc git_blob_free(blob: GitBlob) {.importc, header: hdr.}
@@ -301,9 +316,9 @@ when defined(knitLibgit2):
   proc git_patch_num_hunks(patch: GitPatch): csize_t {.importc, header: hdr.}
   proc git_patch_line_stats(totalContext, totalAdditions, totalDeletions: ptr csize_t,
       patch: GitPatch): cint {.importc, header: hdr.}
-  proc git_patch_get_hunk(outHunk: ptr ptr GitDiffHunk, linesInHunk: ptr csize_t,
+  proc git_patch_get_hunk(outHunk: pointer, linesInHunk: ptr csize_t,
       patch: GitPatch, hunkIdx: csize_t): cint {.importc, header: hdr.}
-  proc git_patch_get_line_in_hunk(outLine: ptr ptr GitDiffLine, patch: GitPatch,
+  proc git_patch_get_line_in_hunk(outLine: pointer, patch: GitPatch,
       hunkIdx, lineIdx: csize_t): cint {.importc, header: hdr.}
 
   proc git_blame_options_init(opts: ptr GitBlameOptions,
@@ -975,7 +990,7 @@ when defined(knitLibgit2):
     for hi in 0'u ..< nHunks:
       var hunkPtr: ptr GitDiffHunk = nil
       var lineCount: csize_t = 0
-      if git_patch_get_hunk(addr hunkPtr, addr lineCount, patch, hi) != 0 or hunkPtr == nil:
+      if git_patch_get_hunk(cast[pointer](addr hunkPtr), addr lineCount, patch, hi) != 0 or hunkPtr == nil:
         continue
       var headerStr = newString(hunkPtr.header_len.int)
       if hunkPtr.header_len > 0:
@@ -990,7 +1005,7 @@ when defined(knitLibgit2):
       )
       for li in 0'u ..< lineCount:
         var linePtr: ptr GitDiffLine = nil
-        if git_patch_get_line_in_hunk(addr linePtr, patch, hi, li) != 0 or linePtr == nil:
+        if git_patch_get_line_in_hunk(cast[pointer](addr linePtr), patch, hi, li) != 0 or linePtr == nil:
           continue
         let origin = linePtr.origin
         if origin notin {' ', '+', '-'}:

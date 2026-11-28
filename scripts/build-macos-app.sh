@@ -22,7 +22,7 @@ command -v nim >/dev/null || { echo "error: nim not found" >&2; exit 1; }
 command -v bun >/dev/null || { echo "error: bun not found" >&2; exit 1; }
 
 echo "[1/6] Building frontend (web/dist)..."
-(cd web && bun run build && npx tsc --noEmit)
+(cd web && bun run build && bunx -p typescript tsc --noEmit)
 
 echo "[2/6] Compiling native macOS binary ($ARCH, libgit2 + embedded web)..."
 rm -rf "$APP_DIR"
