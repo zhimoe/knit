@@ -325,9 +325,9 @@ when defined(knitLibgit2):
       version: cuint): cint {.importc, header: hdr.}
   proc git_blame_file(outBlame: ptr GitBlame, repo: GitRepository,
       path: cstring, opts: ptr GitBlameOptions): cint {.importc, header: hdr.}
-  proc git_blame_hunkcount(blame: GitBlame): csize_t {.importc, header: hdr.}
-  proc git_blame_hunk_byindex(blame: GitBlame,
-      index: csize_t): ptr GitBlameHunk {.importc, header: hdr.}
+  proc git_blame_get_hunk_count(blame: GitBlame): uint32 {.importc, header: hdr.}
+  proc git_blame_get_hunk_byindex(blame: GitBlame,
+      index: uint32): ptr GitBlameHunk {.importc, header: hdr.}
   proc git_blame_free(blame: GitBlame) {.importc, header: hdr.}
 
   proc git_worktree_list(outArr: ptr GitStrarray,
@@ -1272,9 +1272,9 @@ when defined(knitLibgit2):
     defer: git_blame_free(blame)
 
     var summaryCache: Table[string, string]
-    let hCount = git_blame_hunkcount(blame)
-    for hi in 0'u ..< hCount:
-      let hunk = git_blame_hunk_byindex(blame, hi)
+    let hCount = git_blame_get_hunk_count(blame)
+    for hi in 0'u32 ..< hCount:
+      let hunk = git_blame_get_hunk_byindex(blame, hi)
       if hunk == nil:
         continue
       let hex = oidHex(hunk.final_commit_id)
