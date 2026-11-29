@@ -1,0 +1,532 @@
+// Repository selection, log/diff/changes data loading, scan, and tab switching.
+
+import { api, isAbortError } from '../api';
+import type { FileEntry, Tab } from '../types';
+import { loadDraft, loadUi } from '../draft';
+import { renderLogBanner } from '../views/log';
+import { visibleRepos } from '../views/sidebar';
+import { changeKey } from '../views/util';
+import {
+  $,
+  currentCommit,
+  currentLogFilter,
+  diffKey,
+  diffRequest,
+  mergeScanned,
+  nextDiffAbort,
+  repoLoad,
+  selectedRepo,
+  state,
+  updateRepo,
+  visibleCommitList,
+} from '../state';
+import { closePopover, toast } from '../ui-feedback';
+import {
+  refreshLogRowsOnly,
+  render,
+  renderChangesArea,
+  renderDetailsArea,
+  renderFullDiffOnly,
+  renderLogArea,
+  renderModal,
+  renderSidebarOnly,
+  renderTopBarState,
+  renderViewBar,
+  report,
+} from '../render';
+
+export async function stopAgent(): Promise<void> {
+  const active = [state.agentSession, state.termSession].filter(Boolean) as string[];
+  state.agentSession = null;
+  state.termSession = null;
+  state.agentRunning = false;
+  state.agentBusy = false;
+  state.agentQueuedPos = 0;
+  state.agentOneShot = null;
+  for (const id of active) {
+    await api.agentStop(id).catch(() => undefined);
+  }
+}
+
+
+export async function refreshRebaseState(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  try {
+    state.rebaseState = await api.rebaseState(repo.path);
+    if (state.tab === 'log') {
+      const commits = visibleCommitList();
+      $('#logBanner').innerHTML = renderLogBanner(currentLogFilter(commits));
+    }
+  } catch {
+    state.rebaseState = null;
+  }
+}
+
+
+export async function loadShelf(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  try {
+    state.shelf = await api.shelfList(repo.path);
+  } catch (error) {
+    report(error);
+  }
+}
+
+
+export async function selectRepo(path: string): Promise<void> {
+  if (!path) return;
+  const token = ++repoLoad.token;
+  state.selectedPath = path;
+  state.fullDiff = false;
+  state.commitIndex = 0;
+  state.commits = [];
+  state.logHasMore = false;
+  state.logNextCursor = '';
+  state.logLoadingMore = false;
+  state.logScrollTop = 0;
+  state.commitFiles = [];
+  state.filesHash = '';
+  state.selectedFile = null;
+  state.detailCollapsed = new Set();
+  state.worktreeCollapsed = new Set();
+  state.diff = null;
+  state.fileFilter = null;
+  state.filterQuery = '';
+  state.pickaxeQuery = '';
+  state.pickaxeRegex = false;
+  state.authorFilter = '';
+  state.timeFilter = 'all';
+  state.branchAll = false;
+  state.selectedHashes = new Set();
+  state.compare = null;
+  state.changes = [];
+  state.selectedChangeKey = '';
+  state.changeDiff = null;
+  state.selectedDiffLines = new Set();
+  state.lastLineSelect = null;
+  state.imagePreview = null;
+  state.expanded = {};
+  state.renderAll = {};
+  state.merge = null;
+  state.branchModal = null;
+  state.reflog = null;
+  state.repoModal = null;
+  state.rebase = null;
+  state.rebaseState = null;
+  state.worktree = null;
+  state.blame = null;
+  state.modal = null;
+  state.agentLines = [];
+  state.agentRunning = false;
+  state.agentSession = null;
+  state.termSession = null;
+  closePopover();
+  renderModal();
+
+  const repo = selectedRepo();
+  if (repo) {
+    void api.setSelected(repo.id).catch(() => undefined);
+    const ui = loadUi(repo.id);
+    state.diffMode = ui.diffMode ?? (state.host?.diffMode as 'split' | 'unified') ?? 'split';
+    state.ignoreWhitespace = ui.ignoreWhitespace ?? false;
+    const draft = loadDraft(repo.id);
+    state.draft = draft;
+    state.msg = draft?.text ?? '';
+    await stopAgent();
+  }
+  render();
+  await loadLog();
+  if (token !== repoLoad.token) return;
+  const firstFile = state.commitFiles[0];
+  if (firstFile) await openCommitDiff(firstFile);
+  await loadChanges();
+  void refreshRebaseState();
+  render();
+}
+
+export async function loadLog(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const token = repoLoad.token;
+  try {
+    const result = await api.log(repo.path, 200, {
+      branch: !state.branchAll && repo.branch ? repo.branch : undefined,
+      all: state.branchAll,
+      filterPath: state.fileFilter ?? undefined,
+      pickaxe: state.pickaxeQuery.trim() || undefined,
+      pickaxeRegex: state.pickaxeRegex || undefined,
+    });
+    if (token !== repoLoad.token) return;
+    state.commits = result.commits;
+    state.logMs = result.ms;
+    state.logHasMore = Boolean(result.hasMore);
+    state.logNextCursor = result.nextCursor ?? '';
+    state.logLoadingMore = false;
+    state.commitIndex = Math.min(state.commitIndex, Math.max(0, result.commits.length - 1));
+    await loadCommitFiles();
+  } catch (error) {
+    if (token === repoLoad.token) {
+      state.commits = [];
+      state.logHasMore = false;
+      state.logNextCursor = '';
+      state.logLoadingMore = false;
+      state.commitFiles = [];
+      report(error);
+    }
+  }
+}
+
+export async function loadMoreLog(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !state.logHasMore || !state.logNextCursor || state.logLoadingMore) return;
+  const token = repoLoad.token;
+  state.logLoadingMore = true;
+  refreshLogRowsOnly();
+  try {
+    const result = await api.log(repo.path, 200, {
+      branch: !state.branchAll && repo.branch ? repo.branch : undefined,
+      all: state.branchAll,
+      filterPath: state.fileFilter ?? undefined,
+      cursor: state.logNextCursor,
+      pickaxe: state.pickaxeQuery.trim() || undefined,
+      pickaxeRegex: state.pickaxeRegex || undefined,
+    });
+    if (token !== repoLoad.token) return;
+    const seen = new Set(state.commits.map((c) => c.hash));
+    for (const commit of result.commits) {
+      if (!seen.has(commit.hash)) state.commits.push(commit);
+    }
+    state.logHasMore = Boolean(result.hasMore);
+    state.logNextCursor = result.nextCursor ?? '';
+  } catch (error) {
+    report(error);
+  } finally {
+    if (token === repoLoad.token) {
+      state.logLoadingMore = false;
+      renderLogArea();
+    }
+  }
+}
+
+export async function loadCommitFiles(): Promise<void> {
+  const repo = selectedRepo();
+  const commit = currentCommit();
+  if (!repo || !commit) {
+    state.commitFiles = [];
+    state.filesHash = '';
+    state.selectedFile = null;
+    state.diff = null;
+    return;
+  }
+  if (state.filesHash === commit.hash && state.commitFiles.length) return;
+  const token = repoLoad.token;
+  state.busy = '读取文件列表…';
+  renderViewBar();
+  try {
+    const files = await api.logFiles(repo.path, commit.hash);
+    if (token !== repoLoad.token) return;
+    state.commitFiles = files;
+    state.filesHash = commit.hash;
+    state.selectedFile = files[0] ?? null;
+    state.diff = null;
+    state.blame = null;
+  } catch (error) {
+    report(error);
+  } finally {
+    if (token === repoLoad.token) {
+      state.busy = null;
+      render();
+    }
+  }
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp)$/i;
+
+export async function openCommitDiff(file: FileEntry): Promise<void> {
+  const repo = selectedRepo();
+  const commit = currentCommit();
+  const compare = state.compare;
+  if (!repo || (!commit && !compare)) return;
+  const token = repoLoad.token;
+  const request = ++diffRequest.value;
+  const controller = nextDiffAbort();
+  state.selectedFile = file;
+  state.blame = null;
+  state.diff = null;
+  state.imagePreview = null;
+  state.busy = '读取 diff…';
+  if (state.tab === 'log') renderDetailsArea();
+  if (state.fullDiff) renderFullDiffOnly();
+  try {
+    const contextLines = state.expanded[diffKey('commit', changeKey(file))] ? 500 : 3;
+    const result = compare
+      ? await api.diffRange(
+          repo.path,
+          compare.base.hash,
+          compare.head.hash,
+          file.path,
+          state.ignoreWhitespace,
+          contextLines,
+          controller.signal,
+        )
+      : await api.diffCommit(
+          repo.path,
+          commit!.hash,
+          file.path,
+          state.ignoreWhitespace,
+          contextLines,
+          controller.signal,
+        );
+    if (token !== repoLoad.token || request !== diffRequest.value) return;
+    state.diff = await api.fullDiff(result.diff);
+    if ((state.diff.binary || IMAGE_EXT_RE.test(file.path)) && IMAGE_EXT_RE.test(file.path)) {
+      const img = await api
+        .diffImage(
+          repo.path,
+          file.path,
+          compare ? { base: compare.base.hash, head: compare.head.hash } : { hash: commit!.hash },
+        )
+        .catch(() => null);
+      if (token === repoLoad.token && request === diffRequest.value) {
+        state.imagePreview = img;
+      }
+    }
+  } catch (error) {
+    if (isAbortError(error)) return;
+    report(error);
+    state.diff = null;
+  } finally {
+    if (token === repoLoad.token && request === diffRequest.value) {
+      state.busy = null;
+      if (state.tab === 'log') renderDetailsArea();
+      if (state.fullDiff) renderFullDiffOnly();
+      renderViewBar();
+    }
+  }
+}
+
+export async function loadChanges(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const token = repoLoad.token;
+  try {
+    const result = await api.changes(repo.path);
+    if (token !== repoLoad.token) return;
+    state.changes = result.files;
+    if (!state.changes.some((file) => changeKey(file) === state.selectedChangeKey)) {
+      const first = state.changes.find((file) => file.group === 'unstaged') ?? state.changes[0] ?? null;
+      state.selectedChangeKey = first ? changeKey(first) : '';
+      state.changeDiff = null;
+    }
+    if (state.tab === 'changes' || (state.fullDiff && state.fullDiffSource === 'worktree')) {
+      const selected = state.changes.find((file) => changeKey(file) === state.selectedChangeKey) ?? null;
+      if (selected) await loadChangeDiff(selected);
+      else state.changeDiff = null;
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function loadChangeDiff(file: FileEntry): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const token = repoLoad.token;
+  const request = ++diffRequest.value;
+  const controller = nextDiffAbort();
+  state.blame = null;
+  state.changeDiff = null;
+  state.selectedDiffLines = new Set();
+  state.lastLineSelect = null;
+  state.imagePreview = null;
+  state.busy = '读取 diff…';
+  if (state.tab === 'changes') renderChangesArea();
+  if (state.fullDiff) renderFullDiffOnly();
+  try {
+    const result = await api.diffWorkdir(
+      repo.path,
+      file.path,
+      file.group === 'staged',
+      file.untracked === true,
+      state.ignoreWhitespace,
+      state.expanded[diffKey('workdir', changeKey(file))] ? 500 : 3,
+      controller.signal,
+    );
+    if (token !== repoLoad.token || request !== diffRequest.value) return;
+    state.changeDiff = await api.fullDiff(result.diff);
+    if ((state.changeDiff.binary || IMAGE_EXT_RE.test(file.path)) && IMAGE_EXT_RE.test(file.path)) {
+      const img = await api
+        .diffImage(repo.path, file.path, {
+          staged: file.group === 'staged',
+          untracked: file.untracked === true,
+        })
+        .catch(() => null);
+      if (token === repoLoad.token && request === diffRequest.value) {
+        state.imagePreview = img;
+      }
+    }
+  } catch (error) {
+    if (isAbortError(error)) return;
+    report(error);
+    state.changeDiff = null;
+  } finally {
+    if (token === repoLoad.token && request === diffRequest.value) {
+      state.busy = null;
+      if (state.tab === 'changes') renderChangesArea();
+      if (state.fullDiff) renderFullDiffOnly();
+      renderViewBar();
+    }
+  }
+}
+
+
+export async function refreshStatus(paths?: string[]): Promise<void> {
+  const targets = paths ?? state.repos.map((repo) => repo.path);
+  if (!targets.length) return;
+  try {
+    const result = await api.status(targets);
+    for (const repo of result.repos) updateRepo(repo);
+    state.lastRefresh = Date.now();
+    renderSidebarOnly();
+    renderTopBarState();
+    renderViewBar();
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function refreshAfterWrite(reloadLog = true): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  await refreshStatus([repo.path]);
+  await loadChanges();
+  if (reloadLog) {
+    const keepHash = currentCommit()?.hash ?? '';
+    await loadLog();
+    const list = visibleCommitList();
+    const found = list.findIndex((commit) => commit.hash === keepHash);
+    state.commitIndex = found >= 0 ? found : 0;
+    state.filesHash = '';
+    await loadCommitFiles();
+    const firstFile = state.commitFiles[0];
+    if (firstFile) await openCommitDiff(firstFile);
+  }
+  void refreshRebaseState();
+  render();
+}
+
+
+export async function rescan(): Promise<void> {
+  if (!state.host) return;
+  const previous = state.selectedPath;
+  state.busy = '扫描中…';
+  renderViewBar();
+  try {
+    const scan = await api.scan({
+      root: state.host.root,
+      excludeGlobs: state.host.excludeGlobs,
+      scanDepth: state.host.scanDepth,
+    });
+    state.repos = mergeScanned(scan.repos);
+    state.busy = '刷新状态…';
+    renderViewBar();
+    await refreshStatus(scan.repos.map((repo) => repo.path));
+    if (!state.selectedPath || !state.repos.some((repo) => repo.path === state.selectedPath)) {
+      const preferred =
+        state.repos.find((repo) => repo.id === state.host?.selectedRepoId) ??
+        visibleRepos(state.repos, state.excluded, '')[0] ??
+        null;
+      state.selectedPath = preferred?.path ?? '';
+    }
+    toast(`已扫描 ${state.repos.length} 个仓库`, 'success');
+  } catch (error) {
+    report(error);
+  } finally {
+    state.busy = null;
+    render();
+  }
+  if (state.selectedPath && (state.selectedPath !== previous || !state.commits.length)) {
+    void selectRepo(state.selectedPath);
+  }
+}
+
+
+// --- tabs & full-diff -----------------------------------------------------
+
+export async function switchTab(tab: Tab): Promise<void> {
+  if (state.fullDiff) state.fullDiff = false;
+  closePopover();
+  state.tab = tab;
+  state.blame = null;
+  if (tab === 'changes') {
+    await loadChanges();
+  } else if (tab === 'console') {
+    try {
+      const result = await api.console();
+      state.console = result.commands;
+    } catch (error) {
+      report(error);
+    }
+  } else if (tab === 'shelf') {
+    await loadShelf();
+  } else if (tab === 'log') {
+    if (!state.commitFiles.length) await loadCommitFiles();
+    if (state.selectedFile && !state.diff) await openCommitDiff(state.selectedFile);
+  }
+  render();
+}
+
+export function openFullDiff(source: 'commit' | 'worktree'): void {
+  const repo = selectedRepo();
+  if (!repo) return;
+  if (source === 'worktree') {
+    if (!state.changes.length) {
+      toast('当前工作区没有未提交的更改');
+      return;
+    }
+    if (!state.selectedChangeKey) state.selectedChangeKey = changeKey(state.changes[0]);
+    const file = state.changes.find((f) => changeKey(f) === state.selectedChangeKey);
+    if (file && !state.changeDiff) void loadChangeDiff(file);
+  } else {
+    if (!state.commitFiles.length) {
+      toast('当前提交没有可查看的变更');
+      return;
+    }
+    if (!state.selectedFile) state.selectedFile = state.commitFiles[0];
+    if (state.selectedFile && !state.diff) void openCommitDiff(state.selectedFile);
+  }
+  closePopover();
+  state.fullDiff = true;
+  state.fullDiffSource = source;
+  renderFullDiffOnly();
+}
+
+export function closeFullDiff(): void {
+  if (!state.fullDiff) return;
+  state.fullDiff = false;
+  render();
+}
+
+export async function stepDiffFile(delta: number): Promise<void> {
+  const isWorktree = state.fullDiff ? state.fullDiffSource === 'worktree' : state.tab === 'changes';
+  if (isWorktree) {
+    if (!state.changes.length) return;
+    let idx = state.changes.findIndex((f) => changeKey(f) === state.selectedChangeKey);
+    if (idx < 0) idx = 0;
+    idx = (idx + delta + state.changes.length) % state.changes.length;
+    const next = state.changes[idx];
+    if (!next) return;
+    state.selectedChangeKey = changeKey(next);
+    await loadChangeDiff(next);
+  } else {
+    if (!state.commitFiles.length) return;
+    let idx = state.selectedFile ? state.commitFiles.findIndex((f) => f.path === state.selectedFile?.path) : 0;
+    if (idx < 0) idx = 0;
+    idx = (idx + delta + state.commitFiles.length) % state.commitFiles.length;
+    const next = state.commitFiles[idx];
+    if (!next) return;
+    await openCommitDiff(next);
+  }
+}

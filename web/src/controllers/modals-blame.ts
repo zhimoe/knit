@@ -1,0 +1,357 @@
+// Settings, Reflog, Clone/Init, Interactive Rebase, Worktree, and Blame controllers.
+
+import { api } from '../api';
+import { basenameOf } from '../views/icons';
+import { currentCommit, selectedRepo, state } from '../state';
+import { applyTheme, closePopover, toast } from '../ui-feedback';
+import {
+  askConfirm,
+  closeModal,
+  render,
+  renderChangesArea,
+  renderDetailsArea,
+  renderFullDiffOnly,
+  renderModal,
+  report,
+} from '../render';
+import { refreshAfterWrite, rescan, selectRepo, switchTab } from './loader';
+
+// --- settings, reflog, clone/init modals ----------------------------------
+
+export function openSettingsModal(): void {
+  if (!state.host) return;
+  closePopover();
+  state.modal = { kind: 'settings', saving: false };
+  renderModal();
+}
+
+export async function saveSettingsFromModal(): Promise<void> {
+  if (!state.host) return;
+  const prevRoot = state.host.root;
+  const root = (document.getElementById('setRoot') as HTMLInputElement | null)?.value.trim() || prevRoot;
+  const depthRaw = Number((document.getElementById('setDepth') as HTMLInputElement | null)?.value ?? state.host.scanDepth);
+  const scanDepth = Math.max(1, Math.min(8, Number.isFinite(depthRaw) ? depthRaw : state.host.scanDepth));
+  const excludeGlobs = ((document.getElementById('setGlobs') as HTMLInputElement | null)?.value ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const protectedBranches = ((document.getElementById('setProtected') as HTMLInputElement | null)?.value ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const theme = ((document.getElementById('setTheme') as HTMLSelectElement | null)?.value ?? 'light') as 'light' | 'dark';
+  const diffMode = ((document.getElementById('setDiffMode') as HTMLSelectElement | null)?.value ?? 'split') as
+    | 'split'
+    | 'unified';
+  const editorCmd = (document.getElementById('setEditorCmd') as HTMLInputElement | null)?.value.trim() ?? '';
+  const editorArgs = ((document.getElementById('setEditorArgs') as HTMLInputElement | null)?.value ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const termShell = (document.getElementById('setTermShell') as HTMLInputElement | null)?.value.trim() ?? '';
+  const termArgs = ((document.getElementById('setTermArgs') as HTMLInputElement | null)?.value ?? '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const confirmDangerous = Boolean((document.getElementById('setConfirmDangerous') as HTMLInputElement | null)?.checked);
+
+  state.modal = { kind: 'settings', saving: true };
+  renderModal();
+  try {
+    const res = await api.saveSettings({
+      root,
+      scanDepth,
+      excludeGlobs,
+      diffMode,
+      editor: { command: editorCmd, args: editorArgs },
+      terminal: { shell: termShell, args: termArgs },
+      protectedBranches,
+      confirmDangerous,
+    });
+    if (res.state) {
+      state.host = res.state;
+    } else if (state.host) {
+      state.host = {
+        ...state.host,
+        root,
+        scanDepth,
+        excludeGlobs,
+        diffMode,
+        editor: { command: editorCmd, args: editorArgs },
+        terminal: { shell: termShell, args: termArgs },
+        protectedBranches,
+        confirmDangerous,
+      };
+    }
+    state.diffMode = diffMode;
+    applyTheme(theme);
+    closeModal();
+    toast('设置已保存', 'success');
+    if (root !== prevRoot) {
+      await rescan();
+    } else {
+      render();
+    }
+  } catch (error) {
+    state.modal = { kind: 'settings', saving: false };
+    renderModal();
+    report(error);
+  }
+}
+
+export async function openReflogModal(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  closePopover();
+  state.reflog = { entries: [], loading: true, busy: false };
+  state.modal = { kind: 'reflog' };
+  renderModal();
+  try {
+    const res = await api.reflog(repo.path, 100);
+    if (!state.reflog) return;
+    state.reflog = { entries: res.entries, loading: false, busy: false };
+    renderModal();
+  } catch (error) {
+    closeModal();
+    report(error);
+  }
+}
+
+export async function resetFromReflog(hash: string, mode: 'soft' | 'mixed' | 'hard'): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const warn =
+    mode === 'hard'
+      ? `确定将 HEAD、暂存区与工作区强制重置到 ${hash.slice(0, 7)}？（操作前会自动写入安全快照）`
+      : `确定执行 git reset --${mode} ${hash.slice(0, 7)}？`;
+  const ok = await askConfirm(`Reflog 恢复（--${mode}）`, warn, mode === 'hard');
+  if (!ok) {
+    await openReflogModal();
+    return;
+  }
+  try {
+    await api.resetRepo(repo.path, hash, mode);
+    toast(`已回退到 ${hash.slice(0, 7)}（--${mode}）`, 'success');
+    await refreshAfterWrite(true);
+  } catch (error) {
+    report(error);
+  }
+}
+
+export function openRepoModal(tab: 'clone' | 'init' = 'clone'): void {
+  closePopover();
+  state.repoModal = { tab, busy: false };
+  state.modal = { kind: 'repo' };
+  renderModal();
+}
+
+export async function runCloneFromModal(): Promise<void> {
+  if (!state.repoModal) return;
+  const url = (document.getElementById('cloneUrl') as HTMLInputElement | null)?.value.trim() ?? '';
+  const parentDir = (document.getElementById('cloneParentDir') as HTMLInputElement | null)?.value.trim() ?? '';
+  const folderName = (document.getElementById('cloneFolderName') as HTMLInputElement | null)?.value.trim() ?? '';
+  if (!url) {
+    toast('请输入要克隆的仓库 URL', 'error');
+    return;
+  }
+  state.repoModal.busy = true;
+  renderModal();
+  try {
+    const res = await api.repoClone(url, parentDir, folderName);
+    closeModal();
+    toast(`克隆成功：${basenameOf(res.path)}`, 'success');
+    await rescan();
+    if (state.repos.some((r) => r.path === res.path)) {
+      await selectRepo(res.path);
+    }
+  } catch (error) {
+    if (state.repoModal) state.repoModal.busy = false;
+    renderModal();
+    report(error);
+  }
+}
+
+export async function runInitFromModal(): Promise<void> {
+  if (!state.repoModal) return;
+  const dir = (document.getElementById('initParentDir') as HTMLInputElement | null)?.value.trim() ?? '';
+  const name = (document.getElementById('initName') as HTMLInputElement | null)?.value.trim() ?? '';
+  const branch = (document.getElementById('initBranch') as HTMLInputElement | null)?.value.trim() || 'main';
+  if (!dir && !name) {
+    toast('请填写父目录或仓库名', 'error');
+    return;
+  }
+  state.repoModal.busy = true;
+  renderModal();
+  try {
+    const res = await api.repoInit(dir, name, branch);
+    closeModal();
+    toast(`已初始化仓库：${basenameOf(res.path)}`, 'success');
+    await rescan();
+    if (state.repos.some((r) => r.path === res.path)) {
+      await selectRepo(res.path);
+    }
+  } catch (error) {
+    if (state.repoModal) state.repoModal.busy = false;
+    renderModal();
+    report(error);
+  }
+}
+
+
+export async function openRebaseModal(): Promise<void> {
+  const repo = selectedRepo();
+  const commit = currentCommit();
+  if (!repo || !commit) {
+    toast('先选择一个作为变基基点的提交');
+    return;
+  }
+  try {
+    const plan = await api.rebasePlan(repo.path, commit.hash);
+    if (!plan.commits.length) {
+      toast('当前选中的提交就是 HEAD，请选择更早的提交作为基点');
+      return;
+    }
+    state.rebase = { onto: plan.onto, items: plan.commits, busy: false };
+    state.modal = { kind: 'rebase' };
+    renderModal();
+  } catch (error) {
+    report(error);
+  }
+}
+
+
+export async function runRebaseStart(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !state.rebase) return;
+  state.rebase.busy = true;
+  renderModal();
+  try {
+    const res = await api.rebaseStart(repo.path, state.rebase.onto, state.rebase.items);
+    state.rebaseState = res.state;
+    closeModal();
+    if (res.conflict) {
+      toast('变基遇到冲突：请在 Changes 解决冲突后点「继续」', 'error');
+      await switchTab('changes');
+    } else {
+      toast('交互式变基已完成', 'success');
+      await refreshAfterWrite(true);
+    }
+  } catch (error) {
+    if (state.rebase) state.rebase.busy = false;
+    renderModal();
+    report(error);
+  }
+}
+
+export async function runRebaseOp(op: 'continue' | 'abort' | 'skip'): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  try {
+    const res = await api.rebaseAction(repo.path, op);
+    state.rebaseState = res.state;
+    if (res.conflict) {
+      toast('仍有冲突待解决', 'error');
+      await switchTab('changes');
+    } else {
+      toast(op === 'abort' ? '已中止变基' : op === 'skip' ? '已跳过当前提交' : '变基已完成', 'success');
+      await refreshAfterWrite(true);
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function openWorktreeModal(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  closePopover();
+  state.worktree = { items: [], busy: true };
+  state.modal = { kind: 'worktree' };
+  renderModal();
+  try {
+    const res = await api.worktreeList(repo.path);
+    if (!state.worktree) return;
+    state.worktree = { items: res.worktrees, busy: false };
+    renderModal();
+  } catch (error) {
+    closeModal();
+    report(error);
+  }
+}
+
+export async function createWorktreeFromForm(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !state.worktree) return;
+  const branchInput = document.getElementById('wtBranch') as HTMLInputElement | null;
+  const startInput = document.getElementById('wtStart') as HTMLInputElement | null;
+  const dirInput = document.getElementById('wtDir') as HTMLInputElement | null;
+  const branch = branchInput?.value.trim() ?? '';
+  if (!branch) {
+    toast('请输入新分支名', 'error');
+    return;
+  }
+  const startPoint = startInput?.value.trim() || 'HEAD';
+  const dir = dirInput?.value.trim() || '';
+  state.worktree.busy = true;
+  renderModal();
+  try {
+    const res = await api.worktreeAdd(repo.path, branch, startPoint, dir);
+    toast(`已创建 worktree（${res.handId}）：${res.path}`, 'success');
+    const list = await api.worktreeList(repo.path);
+    if (state.worktree) state.worktree = { items: list.worktrees, busy: false };
+    renderModal();
+  } catch (error) {
+    if (state.worktree) state.worktree.busy = false;
+    renderModal();
+    report(error);
+  }
+}
+
+export async function openBlameFor(filePath: string, rev = ''): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !filePath) return;
+  state.blame = { path: filePath, rev, lines: [], nextLine: 1, hasMore: false, loading: true, ms: 0 };
+  if (state.fullDiff) renderFullDiffOnly();
+  else if (state.tab === 'changes') renderChangesArea();
+  else renderDetailsArea();
+
+  try {
+    const res = await api.blame(repo.path, filePath, rev, 1, 2000);
+    if (!state.blame || state.blame.path !== filePath) return;
+    state.blame = {
+      path: filePath,
+      rev,
+      lines: res.lines,
+      nextLine: res.nextLine,
+      hasMore: res.hasMore,
+      loading: false,
+      ms: res.ms,
+    };
+  } catch (error) {
+    state.blame = null;
+    report(error);
+  }
+  if (state.fullDiff) renderFullDiffOnly();
+  else if (state.tab === 'changes') renderChangesArea();
+  else renderDetailsArea();
+}
+
+export async function loadMoreBlame(): Promise<void> {
+  const repo = selectedRepo();
+  const b = state.blame;
+  if (!repo || !b || !b.hasMore || b.loading) return;
+  b.loading = true;
+  try {
+    const res = await api.blame(repo.path, b.path, b.rev, b.nextLine, 2000);
+    if (state.blame !== b) return;
+    b.lines = [...b.lines, ...res.lines];
+    b.nextLine = res.nextLine;
+    b.hasMore = res.hasMore;
+    b.ms += res.ms;
+  } catch (error) {
+    report(error);
+  } finally {
+    b.loading = false;
+    if (state.fullDiff) renderFullDiffOnly();
+    else if (state.tab === 'changes') renderChangesArea();
+    else renderDetailsArea();
+  }
+}
