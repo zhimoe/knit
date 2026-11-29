@@ -1,0 +1,24 @@
+# Keep GitHub's language stats focused on implementation source.
+# Markup, styles, and build/config files are not source languages; leaving
+# them in skews the byte-based language bar.
+
+*.html linguist-detectable=false
+*.htm  linguist-detectable=false
+*.css  linguist-detectable=false
+
+*.json linguist-detectable=false
+*.yml  linguist-detectable=false
+*.yaml linguist-detectable=false
+*.toml linguist-detectable=false
+*.ini  linguist-detectable=false
+*.cfg  linguist-detectable=false
+*.conf linguist-detectable=false
+*.xml  linguist-detectable=false
+*.iss  linguist-detectable=false
+
+# No C/C++ sources today; keep future FFI shims out of the stats.
+*.c    linguist-detectable=false
+*.h    linguist-detectable=false
+*.cc   linguist-detectable=false
+*.cpp  linguist-detectable=false
+*.hpp  linguist-detectable=false
