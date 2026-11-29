@@ -112,8 +112,8 @@
 ### 本地开发与运行
 
 ```sh
-# 1. 构建前端产物（web/dist）
-cd web && bun run build && npx tsc --noEmit && cd ..
+# 1. 多目标静态与类型检查（版本一致性 + 前端打包/TS + Nim 跨平台静态检查）
+./scripts/check.sh
 
 # 2. 运行桌面端
 nim c -r --path:../nimi/src src/main.nim

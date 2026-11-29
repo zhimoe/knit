@@ -1,4 +1,4 @@
-## knit — entry point (upgraded to Nimi v0.2.0).
+## knit — entry point (upgraded to Nimi v0.6.0).
 ##
 ##   nim c -r --path:../nimi/src src/main.nim
 ##   KNIT_DEV=1  …             # watch web/dist and reload the page
@@ -102,7 +102,7 @@ proc restartWatch(root: string) =
   if root.len == 0 or not dirExists(root):
     return
   try:
-    # Nimi v0.2.0 `defaultWatchOptions` filters `.git/objects/`, `.git/logs/`,
+    # Nimi v0.6.0 `defaultWatchOptions` filters `.git/objects/`, `.git/logs/`,
     # `node_modules/`, `.venv/`, `target/`, `vendor/`, `dist/`, `build/`, etc.
     let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = [".git/knit/"])
     repoWatcher = watch(root, opts, proc(e: FileEvent) =

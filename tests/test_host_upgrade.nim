@@ -1,5 +1,5 @@
 {.used.}
-## Verification suite for Knit's Nimi v0.2.0 upgrade:
+## Verification suite for Knit's Nimi v0.6.0 host foundation:
 ## - Pure-Nim FIPS 180-4 SHA-1 & `repoId` compatibility
 ## - Real-time `events.nim` -> `pageevents` delivery without `pollEvents`
 ## - `IpcCallContext` cancellation across 8-way `statusBatch` / `Repo.status`

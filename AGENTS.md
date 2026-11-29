@@ -32,15 +32,14 @@
 ## 3. 代码约定
 
 **Nim**
-- 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.2.0 已将跨线程 IPC 与事件队列重构为无 GC 的 `SharedQueue`，ARC 下完全稳定）。不引入其它新运行时特性。
-- 目录：`src/main.nim`（入口）、`src/knit/{types,store,index,gitops,diff,merge,agent,events,services}.nim`。
-  `gitlib.nim`（libgit2）在 M1.1 落地。
-- 公开 proc 带 `*` 与简短 `##` 文档注释；错误统一抛 `KnitError(kind, message, hint)`。
-- FFI 到 libgit2 的绑定集中在 `src/knit/gitlib.nim`，业务层不允许直接 `importc`。
+- 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.6.0 已将跨线程 IPC 与事件队列重构为无 GC 的 `SharedQueue`，ARC 下完全稳定）。不引入其它新运行时特性。
+- 目录：`src/main.nim`（入口）、`src/knit/{env,types,store,logger,index,diff,merge,agent,events}.nim`，以及子模块目录 `src/knit/gitlib/`（FFI 与读加速）、`src/knit/git/`（CLI 运行器与读写子域）、`src/knit/services/`（按业务域拆分的后台 IPC 路由，`services.nim` 为门面）。详见 [src/knit/README.md](src/knit/README.md)。
+- 公开 proc 带 `*` 与简短 `##` 文档注释；错误统一走 `errEnvelope(kind, message, hint)`。
+- FFI 到 libgit2 的 `importc` 绑定集中在 `src/knit/gitlib/ffi.nim`（由 `src/knit/gitlib.nim` 门面统一导出），业务层不允许直接 `importc`。
 - 每个模块有 `tests/test_<module>.nim`，用真实临时仓库做夹具（见 04-git-layer 的测试夹具）。
 
 **TypeScript**
-- `web/src/`：`main.ts`、`api/`（生成的 nimia 客户端 + 手写包装）、`views/`、`styles/`。
+- `web/src/`：`main.ts`（启动入口）、`state.ts`、`ui-feedback.ts`、`splitters.ts`、`render.ts`、`controllers/`（按域拆分的交互控制器）、`api.ts`、`views/`、`styles/01..06-*.css`（按级联顺序由 `web/build.mjs` 拼接）。详见 [web/src/README.md](web/src/README.md)。
 - 不写 CSS-in-JS；样式集中在 `web/src/styles/*.css`，颜色只用 token（见 02-ui-spec 的 token 表）。
 - 所有宿主返回类型手写 d.ts（nimi 的 TS 生成只覆盖标量），并用 `zod` 或手写 guard 校验一次。
 - 无 `any`（`unknown` + guard）。
@@ -51,6 +50,9 @@
 ## 4. 验收方式（每个 PR 都要能复现）
 
 ```sh
+# 多平台静态与类型检查门禁（版本一致性 + 前端构建/TS + Nim libgit2/CLI/Windows 交叉检查）
+./scripts/check.sh
+
 # 单元测试（porcelain v2 / log / repoId / 扫描 / 设置）
 nim c -r --hints:off --path:../nimi/src tests/test_all.nim
 

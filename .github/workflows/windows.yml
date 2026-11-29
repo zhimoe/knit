@@ -19,7 +19,7 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.2.0+
+      - name: Checkout nimi v0.6.0+
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
@@ -51,12 +51,15 @@ jobs:
         with:
           version: '0.14.0'
 
-      - name: Build & typecheck frontend
+      - name: Build & typecheck frontend + Nim static check
         working-directory: knit/web
         shell: pwsh
         run: |
           bun run build
           bunx -p typescript tsc --noEmit
+          Set-Location ..
+          nim check --hints:off --warningAsError:UnusedImport:on --path:../nimi/src -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 src/main.nim
+          nim check --hints:off --warningAsError:UnusedImport:on --path:../nimi/src -d:knitNoLibgit2 tests/test_all.nim
 
       - name: Run Nim unit tests on real Windows (--mm:atomicArc)
         working-directory: knit

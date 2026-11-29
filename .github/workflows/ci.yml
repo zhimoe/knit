@@ -19,7 +19,7 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.2.0+
+      - name: Checkout nimi v0.6.0+
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
@@ -38,11 +38,9 @@ jobs:
           nim-version: '2.4.2'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & typecheck frontend
-        working-directory: knit/web
-        run: |
-          bun run build
-          bunx -p typescript tsc --noEmit
+      - name: Run static & type check gate (frontend + multi-target Nim)
+        working-directory: knit
+        run: ./scripts/check.sh
 
       - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
         working-directory: knit
@@ -84,7 +82,7 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.2.0+
+      - name: Checkout nimi v0.6.0+
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
@@ -108,11 +106,9 @@ jobs:
           nim-version: '2.4.2'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & typecheck frontend
-        working-directory: knit/web
-        run: |
-          bun run build
-          bunx -p typescript tsc --noEmit
+      - name: Run static & type check gate (frontend + multi-target Nim)
+        working-directory: knit
+        run: ./scripts/check.sh
 
       - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
         working-directory: knit
