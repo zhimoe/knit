@@ -15,9 +15,7 @@ when defined(windows):
 import nimi
 import nimi/[paths, shell]
 
-import ./knit/[agent, events, logger, services, store, types]
-
-const KnitVersion = "0.6.0"
+import ./knit/[agent, env, events, logger, services, store, types]
 
 when defined(windows):
   proc winMessageBoxW(hwnd: pointer, text, caption: WideCString, flags: uint32): int32
@@ -35,7 +33,7 @@ var
 
 proc hostEcho(msg: string) =
   when defined(windows) and defined(guiapp):
-    if getEnv("KNIT_DEV") != "1":
+    if getEnv(EnvKnitDev) != "1":
       return
   safeEcho(msg)
 
@@ -59,7 +57,7 @@ proc recordJsError(message: string) =
   if message.len == 0:
     return
   logError("web", message)
-  if getEnv("KNIT_DEV") == "1":
+  if getEnv(EnvKnitDev) == "1":
     hostEcho("knit: js error: " & redact(message, [loadSettings().root]))
 
 proc version(self: Shell): string =
@@ -70,7 +68,7 @@ proc ready(self: Shell, repos: int, ms: int) =
   let summary = "repos=" & $repos & " ms=" & $ms
   hostEcho("knit: first paint " & summary)
   logInfo("app", "first paint " & summary)
-  let smokeOut = getEnv("KNIT_SMOKE_OUT")
+  let smokeOut = getEnv(EnvKnitSmokeOut)
   if smokeOut.len > 0:
     try:
       writeFile(smokeOut, "first_paint " & summary & "\n")
@@ -255,10 +253,10 @@ proc ensureWebView2Loader() =
         logWarn("boot", "cannot extract WebView2Loader.dll: " & e.msg)
 
 proc locateDiskFrontendRoot(): string =
-  let override = getEnv("KNIT_WEB")
+  let override = getEnv(EnvKnitWeb)
   if override.len > 0:
     return override
-  let located = resourceDir("web/dist", "KNIT_WEB")
+  let located = resourceDir("web/dist", EnvKnitWeb)
   if fileExists(located / "index.html"):
     return located
   for candidate in [
@@ -272,10 +270,10 @@ proc locateDiskFrontendRoot(): string =
 
 proc createFrontendServer(): FileServer =
   ## Prefer explicit `KNIT_WEB` / `KNIT_DEV=1` disk serving when requested;
-  ## otherwise use Nimi v0.2.0's zero-extraction `newMemoryFileServer` when
+  ## otherwise use Nimi v0.6.0's zero-extraction `newMemoryFileServer` when
   ## compiled with `-d:knitEmbedWeb`, and mount `/blobs` for chunked diffs.
-  let override = getEnv("KNIT_WEB")
-  let devMode = getEnv("KNIT_DEV") == "1"
+  let override = getEnv(EnvKnitWeb)
+  let devMode = getEnv(EnvKnitDev) == "1"
   when defined(knitEmbedWeb):
     if override.len == 0 and not devMode:
       result = newMemoryFileServer(EmbeddedWebAssets, "nimi")
@@ -378,7 +376,7 @@ when isMainModule:
           cleanupRuntime()
         )
         restartWatch(settings.root)
-        if getEnv("KNIT_DEV") == "1":
+        if getEnv(EnvKnitDev) == "1":
           devReload()
       except CatchableError as e:
         showFatalError("whenReady", $e.name & ": " & e.msg & "\n" & e.getStackTrace())

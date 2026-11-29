@@ -7,7 +7,7 @@ import std/[json, locks, os, tables, times]
 
 import nimi/paths
 
-import ./types
+import ./[env, types]
 
 type
   Settings* = object
@@ -40,13 +40,11 @@ type
     dirSubdirs*: Table[string, seq[string]]
     repos*: seq[Repo]
 
-const DefaultGlobs = @["node_modules", "target", ".venv", "vendor", "dist", "build"]
-
 proc dataDir*(): string =
-  let override = getEnv("KNIT_DATA_DIR")
+  let override = getEnv(EnvKnitDataDir)
   if override.len > 0:
     return override            # tests / explicit override
-  let nimiOverride = getEnv("NIMI_DATA_DIR")
+  let nimiOverride = getEnv(EnvNimiDataDir)
   if nimiOverride.len > 0:
     return nimiOverride
   let appDir = try: getAppDir() except CatchableError: ""
@@ -69,7 +67,7 @@ proc defaultSettings*(): Settings =
   Settings(schemaVersion: 1,
            root: normalizePath(defaultRoot()),
            scanDepth: 4,
-           excludeGlobs: DefaultGlobs,
+           excludeGlobs: DefaultExcludeGlobs,
            excludeRepos: @[],
            selectedRepoId: "",
            diffMode: "split",

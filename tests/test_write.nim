@@ -1,3 +1,4 @@
+{.used.}
 ## Write path: staging, commit (stdin/hooks/amend), shelf patch round-trip.
 
 import std/[os, strutils, unittest]

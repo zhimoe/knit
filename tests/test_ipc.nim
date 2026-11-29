@@ -1,3 +1,4 @@
+{.used.}
 ## End-to-end IPC work procs: the exact JSON strings the page sends/gets,
 ## including the large-diff chunk protocol. No window is created.
 

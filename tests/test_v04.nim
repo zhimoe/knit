@@ -1,3 +1,4 @@
+{.used.}
 ## Tests for v0.4.0 Tier-1 & Tier-2 backend git operations and diff helpers.
 
 import std/[unittest, os, strutils, json, base64]

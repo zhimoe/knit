@@ -6,7 +6,9 @@
 
 import std/[base64, json, os, osproc, streams, strutils]
 
-import ./[gitlib, gitops, types]
+import ./[gitops, types]
+when defined(knitLibgit2):
+  import ./gitlib
 
 # --- hunk parsing ----------------------------------------------------------
 

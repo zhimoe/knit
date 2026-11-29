@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Fast static & type check gate for Knit (host + frontend + version SSOT).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+NIMI_SRC="${NIMI_SRC:-../nimi/src}"
+
+echo "=== version SSOT check ==="
+NIM_VER="$(sed -n 's/.*KnitVersion\* = "\([^"]*\)".*/\1/p' src/knit/env.nim)"
+JSON_VER="$(python3 -c 'import json; print(json.load(open("nimi.json"))["version"])')"
+if [[ -z "$NIM_VER" || "$NIM_VER" != "$JSON_VER" ]]; then
+  echo "Version mismatch: src/knit/env.nim=$NIM_VER vs nimi.json=$JSON_VER" >&2
+  exit 1
+fi
+
+echo "=== frontend build & TypeScript check ==="
+(cd web && bun run build && bunx -p typescript tsc --noEmit)
+
+COMMON=(
+  --hints:off
+  --warningAsError:UnusedImport:on
+  "--path:$NIMI_SRC"
+)
+
+echo "=== Nim static check [host libgit2 path] ==="
+nim check "${COMMON[@]}" -d:knitLibgit2 src/main.nim
+
+echo "=== Nim static check [host embedded / CLI-only] ==="
+nim check "${COMMON[@]}" -d:knitNoLibgit2 -d:knitEmbedWeb src/main.nim
+
+echo "=== Nim static check [windows-amd64 cross] ==="
+nim check "${COMMON[@]}" --os:windows --cpu:amd64 -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 src/main.nim
+
+echo "=== Nim static check [tests libgit2 + CLI-only] ==="
+nim check "${COMMON[@]}" -d:knitLibgit2 tests/test_all.nim
+nim check "${COMMON[@]}" -d:knitNoLibgit2 tests/test_all.nim
+
+echo "All static & type checks passed."

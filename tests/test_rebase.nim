@@ -1,3 +1,4 @@
+{.used.}
 ## Interactive rebase tests (docs/04 §9 #4, docs/07 M5.1).
 
 import std/[os, strutils, unittest]

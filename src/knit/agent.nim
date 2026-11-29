@@ -13,7 +13,7 @@ import std/[json, locks, os, osproc, streams, strutils, strtabs, tables, times]
 
 import nimi
 
-import ./[events, gitops, store, types]
+import ./[env, events, gitops, store, types]
 
 type
   AgentEntry = object
@@ -280,15 +280,10 @@ generated: """ & $now().utc & """
 # --- session runner -------------------------------------------------------
 
 proc sessionEnv(entry: AgentEntry, repoPath: string): StringTableRef =
-  result = newStringTable(modeCaseSensitive)
-  for pair in envPairs():
-    if pair.key.toUpperAscii() in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"]:
-      continue
-    result[pair.key] = pair.value
-  result["GIT_OPTIONAL_LOCKS"] = "0"
-  result["GIT_TERMINAL_PROMPT"] = "1"
-  result["KNIT_REPO"] = repoPath
-  result["KNIT_ROOT"] = loadSettings().root
+  result = buildSanitizedGitEnv([
+    ("KNIT_REPO", repoPath),
+    ("KNIT_ROOT", loadSettings().root),
+  ])
   for (key, value) in entry.env:
     result[key] = value
 

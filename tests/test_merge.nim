@@ -1,3 +1,4 @@
+{.used.}
 ## Conflict parsing and three-stage reads.
 
 import std/[os, strutils, unittest]

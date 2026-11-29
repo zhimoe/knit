@@ -16,7 +16,11 @@ import std/[algorithm, json, locks, monotimes, os, osproc, streams, strutils,
 when defined(posix):
   import std/posix
 
-import ./[events, gitlib, types]
+import ./[env, events, types]
+when defined(knitLibgit2):
+  import ./gitlib
+
+export types.sanitizeUtf8
 
 type
   GitResult* = object
@@ -33,7 +37,6 @@ type
     detail*: string
 
 const
-  BlockedEnv = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"]
   DrainLimit = 8 * 1024 * 1024   ## 8 MB per stream; larger git output is not
                                  ## useful to the UI and would blow the IPC cap.
   ConsoleLimit = 500
@@ -80,61 +83,11 @@ proc readSharedStr(p: ptr UncheckedArray[char], n: int): string =
 
 # --- process plumbing ------------------------------------------------------
 
-proc sanitizeUtf8*(s: string): string =
-  ## Git may emit raw bytes (legacy encodings on Windows). JSON must be valid
-  ## UTF-8, so invalid sequences become U+FFFD (docs/04 §5).
-  result = newStringOfCap(s.len)
-  var i = 0
-  while i < s.len:
-    let b = ord(s[i])
-    if b < 0x80:
-      result.add s[i]
-      inc i
-      continue
-    var need = 0
-    var code = 0
-    var minimum = 0
-    if (b and 0xE0) == 0xC0:
-      need = 1; code = b and 0x1F; minimum = 0x80
-    elif (b and 0xF0) == 0xE0:
-      need = 2; code = b and 0x0F; minimum = 0x800
-    elif (b and 0xF8) == 0xF0:
-      need = 3; code = b and 0x07; minimum = 0x10000
-    else:
-      result.add "\xEF\xBF\xBD"
-      inc i
-      continue
-    var ok = i + need < s.len
-    if ok:
-      for k in 1 .. need:
-        let c = ord(s[i + k])
-        if (c and 0xC0) != 0x80:
-          ok = false
-          break
-        code = (code shl 6) or (c and 0x3F)
-    if ok and code >= minimum and code <= 0x10FFFF and
-        not (code >= 0xD800 and code <= 0xDFFF):
-      result.add s[i .. i + need]
-      i += need + 1
-    else:
-      result.add "\xEF\xBF\xBD"
-      inc i
-
 proc gitBin*(): string =
-  getEnv("KNIT_GIT", "git")
+  getEnv(EnvKnitGit, "git")
 
 proc buildEnv(extra: seq[(string, string)]): StringTableRef =
-  ## Docs/04 §2: never inherit GIT_DIR & friends, ask git not to take optional
-  ## locks on read, and keep its own credential handling intact.
-  result = newStringTable(modeCaseSensitive)
-  for pair in envPairs():
-    if pair.key.toUpperAscii() in BlockedEnv:
-      continue
-    result[pair.key] = pair.value
-  result["GIT_OPTIONAL_LOCKS"] = "0"
-  result["GIT_TERMINAL_PROMPT"] = "1"
-  for (key, value) in extra:
-    result[key] = value
+  buildSanitizedGitEnv(extra)
 
 proc recordCommand(args: openArray[string], ms: int64, ok: bool,
                    detail = "") =

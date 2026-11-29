@@ -4,15 +4,14 @@
 ## this module. Every libgit2 handle is opened and freed within a single call
 ## via `defer` — handles never cross threads.
 
-import std/[algorithm, locks, os, strutils, tables]
-
-import ./[types]
-
 proc hasLibgit2*(): bool =
   when defined(knitLibgit2): true
   else: false
 
 when defined(knitLibgit2):
+  import std/[algorithm, locks, os, strutils, tables]
+  import ./types
+
   const hdr = "<git2.h>"
 
   type
@@ -374,44 +373,6 @@ when defined(knitLibgit2):
 
   proc safeStr(p: cstring): string =
     if p == nil: "" else: $p
-
-  proc sanitizeUtf8Local(s: string): string =
-    result = newStringOfCap(s.len)
-    var i = 0
-    while i < s.len:
-      let b = ord(s[i])
-      if b < 0x80:
-        result.add s[i]
-        inc i
-        continue
-      var need = 0
-      var code = 0
-      var minimum = 0
-      if (b and 0xE0) == 0xC0:
-        need = 1; code = b and 0x1F; minimum = 0x80
-      elif (b and 0xF0) == 0xE0:
-        need = 2; code = b and 0x0F; minimum = 0x800
-      elif (b and 0xF8) == 0xF0:
-        need = 3; code = b and 0x07; minimum = 0x10000
-      else:
-        result.add "\xEF\xBF\xBD"
-        inc i
-        continue
-      var ok = i + need < s.len
-      if ok:
-        for k in 1 .. need:
-          let c = ord(s[i + k])
-          if (c and 0xC0) != 0x80:
-            ok = false
-            break
-          code = (code shl 6) or (c and 0x3F)
-      if ok and code >= minimum and code <= 0x10FFFF and
-          not (code >= 0xD800 and code <= 0xDFFF):
-        result.add s[i .. i + need]
-        i += need + 1
-      else:
-        result.add "\xEF\xBF\xBD"
-        inc i
 
   proc deltaStatusChar(status: cint): string =
     case status
@@ -864,13 +825,13 @@ when defined(knitLibgit2):
 
       let author = git_commit_author(commit)
       if author != nil:
-        c.authorName = sanitizeUtf8Local(safeStr(author.name))
-        c.authorEmail = sanitizeUtf8Local(safeStr(author.email))
+        c.authorName = sanitizeUtf8(safeStr(author.name))
+        c.authorEmail = sanitizeUtf8(safeStr(author.email))
         c.committedAt = author.`when`.time * 1000
       else:
         c.committedAt = git_commit_time(commit) * 1000
 
-      let rawMsg = sanitizeUtf8Local(safeStr(git_commit_message(commit)))
+      let rawMsg = sanitizeUtf8(safeStr(git_commit_message(commit)))
       let nl = rawMsg.find('\n')
       if nl >= 0:
         c.subject = rawMsg[0 ..< nl].strip(leading = false, trailing = true, chars = {'\r'})
@@ -995,7 +956,7 @@ when defined(knitLibgit2):
       var headerStr = newString(hunkPtr.header_len.int)
       if hunkPtr.header_len > 0:
         copyMem(addr headerStr[0], addr hunkPtr.header[0], hunkPtr.header_len.int)
-      headerStr = sanitizeUtf8Local(stripTrailingNewline(headerStr))
+      headerStr = sanitizeUtf8(stripTrailingNewline(headerStr))
       var h = Hunk(
         header: headerStr,
         oldStart: hunkPtr.old_start.int,
@@ -1013,7 +974,7 @@ when defined(knitLibgit2):
         var text = newString(linePtr.content_len.int)
         if linePtr.content_len > 0 and linePtr.content != nil:
           copyMem(addr text[0], linePtr.content, linePtr.content_len.int)
-        text = sanitizeUtf8Local(stripTrailingNewline(text))
+        text = sanitizeUtf8(stripTrailingNewline(text))
         var row = DiffRow(
           t: (if origin == '+': "add" elif origin == '-': "del" else: "ctx"),
           oldNo: (if linePtr.old_lineno > 0: linePtr.old_lineno.int else: 0),
@@ -1122,7 +1083,7 @@ when defined(knitLibgit2):
         if line.len > 0 and line[^1] == '\r':
           line.setLen(line.len - 1)
         h.rows.add DiffRow(t: "add", newNo: idx + 1,
-                           text: sanitizeUtf8Local(line))
+                           text: sanitizeUtf8(line))
       result.additions = lines.len
       result.hunks.add h
     except CatchableError:
@@ -1230,7 +1191,7 @@ when defined(knitLibgit2):
       var clean = line
       if clean.len > 0 and clean[^1] == '\r':
         clean.setLen(clean.len - 1)
-      result.add sanitizeUtf8Local(clean)
+      result.add sanitizeUtf8(clean)
 
   proc blameOfLib*(repoPath, filePath: string, hash = "",
                    minLine = 0, maxLine = 0): seq[BlameLine] =
@@ -1280,7 +1241,7 @@ when defined(knitLibgit2):
       let hex = oidHex(hunk.final_commit_id)
       let shortHex = if hex.len >= 7: hex[0 ..< 7] else: hex
       let author = if hunk.final_signature != nil:
-                     sanitizeUtf8Local(safeStr(hunk.final_signature.name))
+                     sanitizeUtf8(safeStr(hunk.final_signature.name))
                    else: ""
       let ts = if hunk.final_signature != nil:
                  hunk.final_signature.`when`.time * 1000
@@ -1292,7 +1253,7 @@ when defined(knitLibgit2):
         var commit: GitCommit = nil
         var cid = hunk.final_commit_id
         if git_commit_lookup(addr commit, repo, addr cid) == 0 and commit != nil:
-          summary = sanitizeUtf8Local(safeStr(git_commit_summary(commit)))
+          summary = sanitizeUtf8(safeStr(git_commit_summary(commit)))
           git_commit_free(commit)
         summaryCache[hex] = summary
 

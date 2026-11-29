@@ -1,3 +1,4 @@
+{.used.}
 ## Structured diff parsing + word highlight + staging round-trip.
 
 import std/[os, strutils, unittest]

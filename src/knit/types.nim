@@ -136,6 +136,46 @@ proc normalizePath*(path: string): string =
   while result.len > 1 and result[^1] == '/':
     result.setLen(result.len - 1)
 
+proc sanitizeUtf8*(s: string): string =
+  ## Git and filesystems may emit raw bytes (legacy encodings on Windows).
+  ## JSON must be valid UTF-8, so invalid sequences become U+FFFD (docs/04 §5).
+  result = newStringOfCap(s.len)
+  var i = 0
+  while i < s.len:
+    let b = ord(s[i])
+    if b < 0x80:
+      result.add s[i]
+      inc i
+      continue
+    var need = 0
+    var code = 0
+    var minimum = 0
+    if (b and 0xE0) == 0xC0:
+      need = 1; code = b and 0x1F; minimum = 0x80
+    elif (b and 0xF0) == 0xE0:
+      need = 2; code = b and 0x0F; minimum = 0x800
+    elif (b and 0xF8) == 0xF0:
+      need = 3; code = b and 0x07; minimum = 0x10000
+    else:
+      result.add "\xEF\xBF\xBD"
+      inc i
+      continue
+    var ok = i + need < s.len
+    if ok:
+      for k in 1 .. need:
+        let c = ord(s[i + k])
+        if (c and 0xC0) != 0x80:
+          ok = false
+          break
+        code = (code shl 6) or (c and 0x3F)
+    if ok and code >= minimum and code <= 0x10FFFF and
+        not (code >= 0xD800 and code <= 0xDFFF):
+      result.add s[i .. i + need]
+      i += need + 1
+    else:
+      result.add "\xEF\xBF\xBD"
+      inc i
+
 proc sha1Hex*(data: string): string =
   ## Pure-Nim FIPS 180-4 SHA-1 digest (40 lowercase hex chars), avoiding the
   ## deprecated `std/sha1` module while preserving exact `repoId` compatibility.

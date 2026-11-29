@@ -1,11 +1,11 @@
+{.used.}
 ## libgit2 vs git CLI parity tests (docs/04 §9 #5, docs/07 M1.1).
 
-import std/[algorithm, os, unittest]
-
-import ../src/knit/[diff, gitlib, gitops, types]
-import ./fixtures
-
 when defined(knitLibgit2):
+  import std/[algorithm, os, unittest]
+  import ../src/knit/[diff, gitlib, gitops, types]
+  import ./fixtures
+
   suite "libgit2 parity with git CLI":
     test "status matches CLI on dirty, staged, renamed, untracked, CRLF and detached HEAD":
       let repo = makeRepo("gitlib-status")
