@@ -14,6 +14,7 @@ import std/[json, locks, os, osproc, streams, strutils, strtabs, tables, times]
 import nimi
 
 import ./[env, events, gitops, store, types]
+import ./services/common
 
 type
   AgentEntry = object
@@ -590,33 +591,23 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
 proc startWork*(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
-      let node = parseJson(args)
-      let inner = if node.kind == JArray and node.len > 0: node[0] else: node
-      var obj = inner
-      if obj.kind == JString:
-        obj = parseJson(obj.getStr())
-      proc s(key: string, dflt = ""): string =
-        if obj.hasKey(key) and obj[key].kind == JString: obj[key].getStr()
-        else: dflt
-      let repoPath = s("path")
-      let sessionId = s("sessionId")
+      let obj = payload(args)
+      let repoPath = optStr(obj, "path")
+      let sessionId = optStr(obj, "sessionId")
       if repoPath.len == 0 or sessionId.len == 0:
         return errEnvelope("internal", "缺少 path / sessionId")
       if not sessionId.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '-', '_'}):
         return errEnvelope("internal", "非法 sessionId")
       if not dirExists(repoPath):
         return errEnvelope("notFound", "仓库不存在")
-      var skills: seq[string]
-      if obj.hasKey("skills") and obj["skills"].kind == JArray:
-        for item in obj["skills"]:
-          skills.add item.getStr("")
-      let mode = s("mode", "read")
-      let rev = s("rev")
-      let agentId = s("agent")
+      let skills = strListArg(obj, "skills")
+      let mode = optStr(obj, "mode", "read")
+      let rev = optStr(obj, "rev")
+      let agentId = optStr(obj, "agent")
       discard context.isCancelled
       let sessionResult = startSession(repoPath, sessionId, mode, rev, skills,
-                                       agentId, obj{"cols"}.getInt(80),
-                                       obj{"rows"}.getInt(24))
+                                       agentId, optInt(obj, "cols", 80),
+                                       optInt(obj, "rows", 24))
       result = okEnvelope(%*{"sessionId": sessionId,
         "code": sessionResult{"code"}.getInt(-1)})
     except CatchableError as e:
@@ -625,13 +616,9 @@ proc startWork*(args: string, context: IpcCallContext): string =
 proc writeWork*(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
-      let node = parseJson(args)
-      let inner = if node.kind == JArray and node.len > 0: node[0] else: node
-      var obj = inner
-      if obj.kind == JString:
-        obj = parseJson(obj.getStr())
-      let sessionId = obj{"sessionId"}.getStr("")
-      let chunk = obj{"chunk"}.getStr("")
+      let obj = payload(args)
+      let sessionId = optStr(obj, "sessionId")
+      let chunk = optStr(obj, "chunk")
       if sessionId.len == 0:
         return errEnvelope("internal", "缺少 sessionId")
       discard context.isCancelled
@@ -645,12 +632,8 @@ proc writeWork*(args: string, context: IpcCallContext): string =
 proc stopWork*(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
-      let node = parseJson(args)
-      let inner = if node.kind == JArray and node.len > 0: node[0] else: node
-      var obj = inner
-      if obj.kind == JString:
-        obj = parseJson(obj.getStr())
-      let sessionId = obj{"sessionId"}.getStr("")
+      let obj = payload(args)
+      let sessionId = optStr(obj, "sessionId")
       discard context.isCancelled
       discard stopSession(sessionId)
       result = okEnvelope(%*{"ok": true})
@@ -660,17 +643,10 @@ proc stopWork*(args: string, context: IpcCallContext): string =
 proc restoreWork*(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
-      let node = parseJson(args)
-      let inner = if node.kind == JArray and node.len > 0: node[0] else: node
-      var obj = inner
-      if obj.kind == JString:
-        obj = parseJson(obj.getStr())
-      let repoPath = obj{"path"}.getStr("")
-      let snapshotSha = obj{"snapshotSha"}.getStr("")
-      var preUntracked: seq[string]
-      if obj.hasKey("preUntracked") and obj["preUntracked"].kind == JArray:
-        for item in obj["preUntracked"]:
-          preUntracked.add item.getStr("")
+      let obj = payload(args)
+      let repoPath = optStr(obj, "path")
+      let snapshotSha = optStr(obj, "snapshotSha")
+      let preUntracked = strListArg(obj, "preUntracked")
       if repoPath.len == 0 or not dirExists(repoPath):
         return errEnvelope("notFound", "仓库不存在")
       discard context.isCancelled

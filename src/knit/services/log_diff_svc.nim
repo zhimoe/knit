@@ -1,0 +1,367 @@
+## `Log.*`, `Diff.*` (with chunked blob protocol), and `Blame.*` IPC handlers.
+
+import std/[json, monotimes, os, strutils, times]
+
+import nimi
+
+import ../[diff, gitops, store, types]
+import ./common
+
+# --- Log.list / files / refs ----------------------------------------------
+
+proc logWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let limit = optInt(node, "limit", 200)
+      let branch = optStr(node, "branch")
+      let allBranches = optBool(node, "all")
+      let filterPath = optStr(node, "filterPath")
+      let cursor = optStr(node, "cursor")
+      let pickaxe = optStr(node, "pickaxe")
+      let pickaxeRegex = optBool(node, "pickaxeRegex")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let started = getMonoTime()
+      let page = logPage(path, limit, branch, allBranches, filterPath, cursor,
+                         pickaxe, pickaxeRegex)
+      var data = newJObject()
+      data["commits"] = toJson(page.commits)
+      data["hasMore"] = %page.hasMore
+      if page.nextCursor.len > 0:
+        data["nextCursor"] = %page.nextCursor
+      data["ms"] = %((getMonoTime() - started).inMilliseconds)
+      result = limited(okEnvelope(data), "提交列表")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc filesWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let hash = optStr(node, "hash")
+      if hash.len == 0:
+        return errEnvelope("internal", "缺少 hash")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let entries = commitFiles(path, hash)
+      result = limited(okEnvelope(toJson(entries)), "提交文件列表")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc refsWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      discard context.isCancelled
+      var refs = newJArray()
+      for (display, typ, target) in refsOf(path):
+        refs.add %*{"name": display, "type": typ, "target": target}
+      result = limited(okEnvelope(%*{"refs": refs}), "refs")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+# --- diff + chunked blobs --------------------------------------------------
+
+const
+  InlineLimit = 240 * 1024
+  ChunkSize = 180 * 1024
+
+proc blobsDir(): string =
+  dataDir() / "blobs"
+
+proc newBlobToken(): string =
+  "b" & sha1Hex(nextTokenSeed())[0 ..< 8]
+
+proc cleanOldBlobs() =
+  let dir = blobsDir()
+  if not dirExists(dir):
+    return
+  let cutoff = getTime() - initDuration(minutes = 10)
+  for kind, path in walkDir(dir):
+    if kind == pcFile:
+      try:
+        if getLastModificationTime(path) < cutoff:
+          removeFile(path)
+      except CatchableError:
+        discard
+
+proc diffData(d: DiffFile): string =
+  ## Inline small diffs; large ones live in blobs/<token>.json and are pulled
+  ## by Diff.chunk (docs/03 §3.2). The preview keeps the first 200 rows.
+  let fullNode = toJson(d)
+  let text = $fullNode
+  if text.len <= InlineLimit:
+    return text
+  createDir(blobsDir())
+  cleanOldBlobs()
+  let token = newBlobToken()
+  writeFile(blobsDir() / (token & ".json"), text)
+  let chunks = max(1, (text.len + ChunkSize - 1) div ChunkSize)
+  var preview: seq[Hunk]
+  var budget = 200
+  for h in d.hunks:
+    if budget <= 0:
+      break
+    var copy = h
+    copy.rows = h.rows[0 ..< min(budget, h.rows.len)]
+    preview.add copy
+    budget -= copy.rows.len
+  var trimmed = d
+  trimmed.hunks = @[]
+  trimmed.truncated = true
+  trimmed.token = token
+  trimmed.chunks = chunks
+  trimmed.previewHunks = preview
+  $toJson(trimmed)
+
+proc diffWork(args: string, context: IpcCallContext): string =
+  ## Shared by Diff.commit / Diff.workdir / Diff.context. A present `hash`
+  ## selects the commit reader; otherwise it is the index/workdir reader.
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let file = optStr(node, "file")
+      if file.len == 0:
+        return errEnvelope("internal", "缺少 file")
+      let ignoreWs = optBool(node, "ignoreWhitespace")
+      let contextLines = optInt(node, "contextLines", 3)
+      let hash = optStr(node, "hash")
+      var d: DiffFile
+      if hash.len > 0:
+        d = diffOfCommit(path, hash, file, ignoreWs, contextLines)
+      else:
+        d = diffOfWorkdir(path, file, optBool(node, "staged"),
+                          optBool(node, "untracked"), ignoreWs, contextLines)
+      if d.path.len == 0:
+        d.path = file
+      result = okEnvelope(%*{"diff": parseJson(diffData(d))})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc chunkWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let token = optStr(node, "token")
+      let index = optInt(node, "index", 0)
+      if token.len != 9 or token[0] != 'b' or
+          not token.allCharsInSet({'a'..'z', '0'..'9'}):
+        return errEnvelope("notFound", "无效的 diff token")
+      let path = blobsDir() / (token & ".json")
+      if not fileExists(path):
+        return errEnvelope("notFound", "diff 分块已过期，请重新打开")
+      discard context.isCancelled
+      let text = readFile(path)
+      let count = max(1, (text.len + ChunkSize - 1) div ChunkSize)
+      if index < 0 or index >= count:
+        return errEnvelope("notFound", "分块序号越界")
+      let start = index * ChunkSize
+      let stop = min(text.len, start + ChunkSize)
+      var data = newJObject()
+      data["index"] = %index
+      data["count"] = %count
+      data["chunk"] = %text[start ..< stop]
+      result = okEnvelope(data)
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc compareFilesWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let baseRev = optStr(node, "base")
+      let headRev = optStr(node, "head")
+      if baseRev.len == 0 or headRev.len == 0:
+        return errEnvelope("internal", "缺少 base 或 head")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let entries = compareFiles(path, baseRev, headRev)
+      result = limited(okEnvelope(toJson(entries)), "提交对比文件列表")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc diffRangeWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let baseRev = optStr(node, "base")
+      let headRev = optStr(node, "head")
+      let file = optStr(node, "file")
+      if baseRev.len == 0 or headRev.len == 0 or file.len == 0:
+        return errEnvelope("internal", "缺少对比参数")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      var d = diffOfRange(path, baseRev, headRev, file,
+                          optBool(node, "ignoreWhitespace"),
+                          optInt(node, "contextLines", 3))
+      if d.path.len == 0:
+        d.path = file
+      result = okEnvelope(%*{"diff": parseJson(diffData(d))})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc diffImageWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let file = optStr(node, "file")
+      if file.len == 0:
+        return errEnvelope("internal", "缺少 file")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let data = imagePreviewOf(path, file,
+                                hash = optStr(node, "hash"),
+                                staged = optBool(node, "staged"),
+                                untracked = optBool(node, "untracked"),
+                                baseRev = optStr(node, "base"),
+                                headRev = optStr(node, "head"))
+      result = limited(okEnvelope(data), "图片预览")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc reflogWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let limit = optInt(node, "limit", 80)
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let entries = reflogOf(path, limit)
+      var arr = newJArray()
+      for e in entries:
+        arr.add %*{
+          "hash": e.hash,
+          "shortHash": e.shortHash,
+          "selector": e.selector,
+          "action": e.action,
+          "epochMs": e.epochMs,
+        }
+      result = limited(okEnvelope(%*{"entries": arr}), "reflog")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc blameWork(args: string, context: IpcCallContext): string =
+  ## Docs/04 §3.5, docs/07 M5.3: segmented blame (<= 2000 lines per call, <= 240 KB).
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let file = optStr(node, "file")
+      if file.len == 0:
+        return errEnvelope("internal", "缺少 file")
+      let hash = optStr(node, "hash")
+      let minLine = max(1, optInt(node, "minLine", 1))
+      let segLen = min(2000, max(100, optInt(node, "limit", 2000)))
+      let maxLine = minLine + segLen - 1
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let started = getMonoTime()
+      let allLines = blameOf(path, file, hash, minLine, maxLine + 1)
+      var hasMore = false
+      var lines = allLines
+      if lines.len > segLen:
+        hasMore = true
+        lines.setLen(segLen)
+      # Enforce 240 KB IPC cap even if lines are very long.
+      var arr = newJArray()
+      var bytes = 256
+      for bl in lines:
+        let item = toJson(bl)
+        let s = $item
+        if bytes + s.len > 235_000 and arr.len > 0:
+          hasMore = true
+          break
+        arr.add item
+        bytes += s.len + 1
+      let lastLine = if arr.len > 0: arr[^1]{"line"}.getInt(minLine) else: minLine
+      result = okEnvelope(%*{
+        "lines": arr,
+        "minLine": minLine,
+        "nextLine": lastLine + 1,
+        "hasMore": hasMore,
+        "ms": (getMonoTime() - started).inMilliseconds,
+      })
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc registerLogDiffServices*() =
+  bindBackgroundService("Log", [
+    backgroundMethod("list", logWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("files", filesWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("refs", refsWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 10_000),
+    backgroundMethod("compareFiles", compareFilesWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("reflog", reflogWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 15_000),
+  ])
+  bindBackgroundService("Diff", [
+    backgroundMethod("commit", diffWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("workdir", diffWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("context", diffWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("chunk", chunkWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("range", diffRangeWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("image", diffImageWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+  ])
+  bindBackgroundService("Blame", [
+    backgroundMethod("file", blameWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 30_000),
+  ])
