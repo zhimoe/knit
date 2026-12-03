@@ -19,6 +19,8 @@ export interface Repo {
   dirty: Dirty;
   lastCommitAt: number;
   lang: string;
+  worktreeOf?: string;
+  handId?: string;
   error?: { kind: string; message: string };
 }
 
@@ -122,6 +124,8 @@ export interface AgentSummary {
   id: string;
   label: string;
   command: string;
+  available?: boolean;
+  resolvedCommand?: string;
 }
 
 export interface SkillSummary {
@@ -197,8 +201,11 @@ export interface RebaseState {
   conflicts: string[];
 }
 
+export type RepoOpState = '' | 'merge' | 'cherry-pick' | 'revert';
+
 export interface ChangesResult {
   files: FileEntry[];
+  opState?: RepoOpState;
   ms: number;
 }
 
@@ -234,6 +241,9 @@ export interface HostState {
   terminal: { shell: string; args: string[] };
   protectedBranches: string[];
   confirmDangerous: boolean;
+  allowNoVerify?: boolean;
+  gitAvailable?: boolean;
+  gitPath?: string;
 }
 
 export type Tab = 'log' | 'changes' | 'console' | 'shelf';

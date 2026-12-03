@@ -10,7 +10,7 @@ import { icon } from './views/icons';
 import { visibleRepos } from './views/sidebar';
 import { esc } from './views/util';
 import { mergeScanned, state } from './state';
-import { initTheme } from './ui-feedback';
+import { initTheme, toast } from './ui-feedback';
 import { bindSplitters, restoreSplitterSizes } from './splitters';
 import { render, report } from './render';
 import { loadChanges, refreshStatus, selectRepo, switchTab } from './controllers/loader';
@@ -32,11 +32,22 @@ async function boot(): Promise<void> {
     state.host = await api.hostState();
     state.excluded = [...state.host.excludeRepos];
     state.diffMode = state.host.diffMode ?? 'split';
+    if (state.host.gitAvailable === false) {
+      toast('未检测到 Git，请安装 Git for Windows 并确保 git 在 PATH 中', 'error');
+    }
     try {
       state.config = await api.agentConfig();
       state.mode = 'read';
     } catch (error) {
       console.error(error);
+    }
+
+    if (!state.host.root) {
+      state.repos = [];
+      state.selectedPath = '';
+      render();
+      await signalReady();
+      return;
     }
 
     let cached: Repo[] = [];

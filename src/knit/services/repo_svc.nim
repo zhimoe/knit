@@ -15,7 +15,13 @@ proc scanWork(args: string, context: IpcCallContext): string =
       let node = payload(args)
       let root = optStr(node, "root")
       if root.len == 0:
-        return errEnvelope("internal", "缺少 root 参数")
+        var empty = newJObject()
+        empty["repos"] = newJArray()
+        empty["scanned"] = %0
+        empty["skipped"] = %0
+        empty["reusedDirs"] = %0
+        empty["ms"] = %0
+        return okEnvelope(empty)
       let globs = strListArg(node, "excludeGlobs")
       let depth = optInt(node, "scanDepth", 4)
       let started = getMonoTime()
@@ -80,7 +86,7 @@ proc statusPoolWorker(ctx: ptr StatusPoolCtx) {.thread.} =
       except CatchableError:
         repo = Repo(id: repoId(repoPath), name: repoPath.lastPathPart,
                     path: types.normalizePath(repoPath), ahead: -1, behind: -1,
-                    lang: langOf(repoPath.lastPathPart))
+                    lang: detectRepoLang(repoPath))
       finally:
         release(repoLocks[stripe])
       let encoded = $toJson(repo)
@@ -163,6 +169,8 @@ proc statusWork(args: string, context: IpcCallContext): string =
           behind: (if rnode.hasKey("behind") and rnode["behind"].kind == JInt: rnode["behind"].getInt(-1) else: -1),
           lastCommitAt: rnode{"lastCommitAt"}.getBiggestInt(0).int64,
           lang: rnode{"lang"}.getStr("—"),
+          worktreeOf: rnode{"worktreeOf"}.getStr(""),
+          handId: rnode{"handId"}.getStr(""),
         )
         if rnode.hasKey("branch") and rnode["branch"].kind == JString:
           r.branch = rnode["branch"].getStr("")
@@ -206,6 +214,7 @@ proc changesWork(args: string, context: IpcCallContext): string =
       let entries = statusEntries(path)
       var data = newJObject()
       data["files"] = toJson(entries)
+      data["opState"] = %activeRepoOp(path)
       data["ms"] = %((getMonoTime() - started).inMilliseconds)
       result = limited(okEnvelope(data), "文件列表")
     except CatchableError as e:
@@ -277,6 +286,36 @@ proc addGitignoreWork(args: string, context: IpcCallContext): string =
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
+proc getIdentityWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      discard context.isCancelled
+      let id = getGitIdentity(path)
+      result = okEnvelope(%*{"name": id.name, "email": id.email})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc setIdentityWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      discard context.isCancelled
+      withWrite(path):
+        result = writeOk(setGitIdentity(path, optStr(node, "name"),
+                                        optStr(node, "email"),
+                                        optBool(node, "global")))
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
 proc registerRepoService*() =
   bindBackgroundService("Repo", [
     backgroundMethod("scan", scanWork,
@@ -303,4 +342,10 @@ proc registerRepoService*() =
     backgroundMethod("addGitignore", addGitignoreWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 10_000),
+    backgroundMethod("getIdentity", getIdentityWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 10_000),
+    backgroundMethod("setIdentity", setIdentityWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 15_000),
   ])

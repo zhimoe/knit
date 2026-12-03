@@ -64,3 +64,12 @@ export const addDel = (file: { additions: number; deletions: number }): string =
   `<span class="sum"><i>+${file.additions >= 0 ? file.additions : 0}</i> <b>-${file.deletions >= 0 ? file.deletions : 0}</b></span>`;
 
 export const hunkKey = (prefix: string, index: number): string => `${prefix}:hunk:${index}`;
+
+export const IS_MAC =
+  typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+
+export const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl';
+export const MOD_PREFIX = IS_MAC ? '⌘' : 'Ctrl+';
+export const TERM_MOD = IS_MAC ? '⌃' : 'Ctrl+';
+
+export const shortcut = (key: string): string => `${MOD_PREFIX}${key}`;

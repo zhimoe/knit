@@ -1,6 +1,6 @@
 import type { AgentConfig, Commit, FileEntry, Repo } from '../types';
 import { basenameOf, icon, shortPath } from './icons';
-import { esc } from './util';
+import { esc, shortcut } from './util';
 
 export const renderRootModal = (
   root: string,
@@ -271,6 +271,10 @@ export const renderSkillsPopover = (
             </div>`;
         })
         .join('')}
+    </div>
+    <div class="pop-foot" style="justify-content:space-between">
+      <button class="foot-btn" type="button" data-act="open-agents-config">${icon('edit')} 编辑 agents.json</button>
+      <button class="foot-btn" type="button" data-act="reload-agent-config">${icon('refresh')} 刷新</button>
     </div>`;
 };
 
@@ -281,7 +285,7 @@ export const renderCommandPalette = (
 ): string => `
   <div class="pop-head">
     <span class="pop-title">命令面板</span>
-    <span class="pop-sub">${esc(repo?.name ?? 'knit')} · ⌘K</span>
+    <span class="pop-sub">${esc(repo?.name ?? 'knit')} · ${shortcut('K')}</span>
   </div>
   <div class="filter-list">
     <button class="filter-option" type="button" data-cmd="branches">
@@ -290,7 +294,11 @@ export const renderCommandPalette = (
     </button>
     <button class="filter-option" type="button" data-cmd="fetch">
       <span class="branch-ico">${icon('refresh')}</span>
-      <span class="filter-option-main"><span>Fetch 全部远端</span><span class="filter-option-sub">git fetch --all --prune</span></span>
+      <span class="filter-option-main"><span>Fetch 当前仓库远端</span><span class="filter-option-sub">git fetch --all --prune</span></span>
+    </button>
+    <button class="filter-option" type="button" data-cmd="fetch-all">
+      <span class="branch-ico">${icon('refresh')}</span>
+      <span class="filter-option-main"><span>Fetch 全部工作区仓库</span><span class="filter-option-sub">并发拉取侧栏所有启用仓库的远端更新</span></span>
     </button>
     <button class="filter-option" type="button" data-cmd="pull">
       <span class="branch-ico">${icon('arrow-down')}</span>

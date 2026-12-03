@@ -132,12 +132,33 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
       except CatchableError as e:
         return GitResult(code: -1, error: e.msg)
 
-proc commitStaged*(repoPath, message: string, amend: bool): GitResult =
-  ## Message goes over stdin (docs/04 §4); hooks run normally.
+proc commitStaged*(repoPath, message: string, amend: bool,
+                   noVerify = false): GitResult =
+  ## Message goes over stdin (docs/04 §4); hooks run normally unless
+  ## `noVerify` is explicitly enabled via settings.
   var args = @["commit", "-F", "-", "--cleanup=strip"]
   if amend:
     args.add "--amend"
+  if noVerify:
+    args.add "--no-verify"
   result = runGit(repoPath, args, stdin = message, timeoutMs = 120_000)
+
+proc getGitIdentity*(repoPath: string): tuple[name, email: string] =
+  let n = runGit(repoPath, ["config", "--get", "user.name"], okCodes = @[0, 1])
+  let e = runGit(repoPath, ["config", "--get", "user.email"], okCodes = @[0, 1])
+  if n.code == 0: result.name = n.output.strip()
+  if e.code == 0: result.email = e.output.strip()
+
+proc setGitIdentity*(repoPath, name, email: string, globalScope = false): GitResult =
+  let cleanName = name.strip()
+  let cleanEmail = email.strip()
+  if cleanName.len == 0 or cleanEmail.len == 0:
+    return GitResult(code: -1, error: "用户名和邮箱不能为空")
+  let scopeFlag = if globalScope: "--global" else: "--local"
+  let r1 = runGit(repoPath, ["config", scopeFlag, "user.name", cleanName], timeoutMs = 15_000)
+  if r1.code != 0:
+    return r1
+  runGit(repoPath, ["config", scopeFlag, "user.email", cleanEmail], timeoutMs = 15_000)
 
 proc cherryPick*(repoPath, hash: string): GitResult =
   bookmarkBefore(repoPath, "cherry-pick")
@@ -160,6 +181,9 @@ proc stashList*(repoPath: string): GitResult =
 
 proc stashApply*(repoPath, refName: string): GitResult =
   runGit(repoPath, ["stash", "apply", refName], timeoutMs = 120_000)
+
+proc stashPop*(repoPath, refName: string): GitResult =
+  runGit(repoPath, ["stash", "pop", refName], timeoutMs = 120_000)
 
 proc applyPatchFile*(repoPath, path: string): GitResult =
   ## Shelf patches made by `git format-patch` start with `From `; working-tree

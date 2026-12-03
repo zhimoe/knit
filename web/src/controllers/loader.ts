@@ -102,6 +102,8 @@ export async function selectRepo(path: string): Promise<void> {
   state.selectedHashes = new Set();
   state.compare = null;
   state.changes = [];
+  state.opState = '';
+  state.noVerify = false;
   state.selectedChangeKey = '';
   state.changeDiff = null;
   state.selectedDiffLines = new Set();
@@ -315,6 +317,7 @@ export async function loadChanges(): Promise<void> {
     const result = await api.changes(repo.path);
     if (token !== repoLoad.token) return;
     state.changes = result.files;
+    state.opState = result.opState ?? '';
     if (!state.changes.some((file) => changeKey(file) === state.selectedChangeKey)) {
       const first = state.changes.find((file) => file.group === 'unstaged') ?? state.changes[0] ?? null;
       state.selectedChangeKey = first ? changeKey(first) : '';
@@ -420,6 +423,13 @@ export async function refreshAfterWrite(reloadLog = true): Promise<void> {
 
 export async function rescan(): Promise<void> {
   if (!state.host) return;
+  if (!state.host.root) {
+    state.repos = [];
+    state.selectedPath = '';
+    render();
+    toast('请先选择工作区根目录');
+    return;
+  }
   const previous = state.selectedPath;
   state.busy = '扫描中…';
   renderViewBar();

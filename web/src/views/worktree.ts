@@ -7,19 +7,23 @@ export const renderWorktreeModal = (
   items: WorktreeInfo[],
   defaultStart: string,
   busy: boolean,
+  selectedPath = '',
 ): string => {
+  const normSelected = selectedPath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const rows = items
     .map((wt) => {
       const shortHead = wt.head ? wt.head.slice(0, 7) : '—';
+      const isViewing = wt.path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === normSelected;
       const badges = [
         wt.isMain ? '<span class="mbadge ok">主工作区</span>' : '',
+        isViewing ? '<span class="mbadge ok">当前查看</span>' : '',
         wt.handId ? `<span class="mbadge warn">hand:${esc(wt.handId)}</span>` : '',
         wt.locked ? '<span class="mbadge">已锁定</span>' : '',
       ]
         .filter(Boolean)
         .join(' ');
       return `
-        <div class="bm-row${wt.isMain ? ' current' : ''}">
+        <div class="bm-row${isViewing || wt.isMain ? ' current' : ''}">
           <div class="bm-info">
             <div class="bm-name">
               ${icon('branch')} <span>${esc(wt.branch ?? 'detached')}</span>
@@ -29,8 +33,13 @@ export const renderWorktreeModal = (
             <div class="bm-sub">${esc(wt.path)}</div>
           </div>
           <div class="bm-acts">
+            ${
+              isViewing
+                ? ''
+                : `<button class="btn primary" type="button" data-wt-view="${esc(wt.path)}" ${busy ? 'disabled' : ''}>在 Knit 中查看</button>`
+            }
             <button class="btn" type="button" data-wt-open="${esc(wt.path)}">打开目录</button>
-            ${wt.isMain ? '' : `<button class="btn danger" type="button" data-wt-remove="${esc(wt.path)}">移除</button>`}
+            ${wt.isMain ? '' : `<button class="btn danger" type="button" data-wt-remove="${esc(wt.path)}" ${busy ? 'disabled' : ''}>移除</button>`}
           </div>
         </div>`;
     })

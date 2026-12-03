@@ -59,6 +59,7 @@ import {
   runBranchFetch,
   runBranchPull,
   runBranchPush,
+  runFetchAllRepos,
   runMergeAbort,
   swapCompareMode,
 } from './branch-remote';
@@ -72,7 +73,7 @@ import {
   openWorktreeModal,
   runRebaseOp,
 } from './modals-blame';
-import { sendTerminalInput, startAgentSession, startShellSession } from './agent-terminal';
+import { openAgentsConfig, reloadAgentConfig, sendTerminalInput, startAgentSession, startShellSession } from './agent-terminal';
 
 // --- event delegation -----------------------------------------------------
 
@@ -357,6 +358,18 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       await rescan();
       return;
     }
+    case 'fetch-all-repos': {
+      await runFetchAllRepos();
+      return;
+    }
+    case 'cycle-repo-sort': {
+      const order: ('name' | 'recent' | 'dirty')[] = ['name', 'recent', 'dirty'];
+      const next = order[(order.indexOf(state.repoSort) + 1) % order.length] ?? 'name';
+      state.repoSort = next;
+      lsSet('knit.repoSort', next);
+      renderSidebarOnly();
+      return;
+    }
     case 'branch-fetch': {
       await runBranchFetch();
       return;
@@ -458,6 +471,10 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
 export async function runCommandAction(cmd: string): Promise<void> {
   const repo = selectedRepo();
   const commit = currentCommit();
+  if (cmd === 'fetch-all') {
+    await runFetchAllRepos();
+    return;
+  }
   if (!repo) return;
   if (cmd === 'branches') {
     await openBranchModal();
@@ -716,6 +733,27 @@ export async function handleDataAct(act: string): Promise<void> {
         const res = await api.console();
         state.console = res.commands;
         renderAuxArea();
+      } catch (error) {
+        report(error);
+      }
+      return;
+    }
+    case 'open-agents-config': {
+      await openAgentsConfig();
+      return;
+    }
+    case 'reload-agent-config': {
+      await reloadAgentConfig();
+      return;
+    }
+    case 'stash-push': {
+      if (!repo) return;
+      try {
+        const res = await api.shelfStashPush(repo.path);
+        toast(`已 Stash 当前改动（${res.message}）`, 'success');
+        await refreshAfterWrite(false);
+        await loadShelf();
+        render();
       } catch (error) {
         report(error);
       }

@@ -104,7 +104,10 @@ proc statusOfCli*(repoPath: string): Repo =
   result.path = normalizePath(repoPath)
   result.name = repoPath.lastPathPart
   result.id = repoId(repoPath)
-  result.lang = langOf(result.name)
+  result.lang = detectRepoLang(repoPath)
+  let wtMeta = detectWorktreeMeta(repoPath)
+  result.worktreeOf = wtMeta.worktreeOf
+  result.handId = wtMeta.handId
   result.ahead = -1
   result.behind = -1
   let res = runGit(repoPath, ["status", "--porcelain=v2", "--branch", "-z"])

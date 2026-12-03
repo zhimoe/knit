@@ -1,8 +1,8 @@
 import { computeGraph, GRAPH_ROW_H, graphSvg, type Graph } from '../graph';
 import type { Draft } from '../draft';
-import type { Commit, FileEntry, Repo } from '../types';
+import type { Commit, FileEntry, Repo, RepoOpState } from '../types';
 import { absTime, avatarChip, basenameOf, highlightMatch, icon, langMeta } from './icons';
-import { commitDate, esc } from './util';
+import { commitDate, esc, MOD_KEY } from './util';
 
 export const LOG_ROW_HEIGHT = GRAPH_ROW_H;
 const VIRTUAL_THRESHOLD = 120;
@@ -54,6 +54,7 @@ export interface LogFilterState {
   rebaseInProgress?: boolean;
   rebaseProgress?: string;
   mergeConflictCount?: number;
+  opState?: RepoOpState;
   multiCount?: number;
 }
 
@@ -136,6 +137,21 @@ export function renderLogBanner(filter: LogFilterState): string {
         <button class="btn" type="button" data-act="rebase-skip">跳过</button>
         <button class="btn danger" type="button" data-act="rebase-abort">中止</button>
       </div>`;
+  } else if (filter.opState) {
+    const label =
+      filter.opState === 'merge' ? '合并' : filter.opState === 'cherry-pick' ? 'Cherry-pick' : 'Revert';
+    const conflicts = filter.mergeConflictCount ?? 0;
+    html += `
+      <div class="log-banner">
+        <span>⚠ ${esc(label)}进行中${conflicts > 0 ? `（${conflicts} 个冲突待解决）` : '（冲突已解决，可继续完成）'}</span>
+        <span class="spacer"></span>
+        ${
+          conflicts > 0
+            ? `<button class="btn primary" type="button" data-action="open-changes">去解决冲突</button>`
+            : `<button class="btn primary" type="button" data-opaction="${esc(filter.opState)}:continue">继续${esc(label)}</button>`
+        }
+        <button class="btn danger" type="button" data-opaction="${esc(filter.opState)}:abort">中止${esc(label)}</button>
+      </div>`;
   } else if (filter.mergeConflictCount && filter.mergeConflictCount > 0) {
     html += `
       <div class="log-banner">
@@ -148,7 +164,7 @@ export function renderLogBanner(filter: LogFilterState): string {
   if (filter.multiCount && filter.multiCount >= 2) {
     html += `
       <div class="log-banner multi-banner">
-        <span>已多选 <b>${filter.multiCount}</b> 个提交（⌘/Shift 点击）</span>
+        <span>已多选 <b>${filter.multiCount}</b> 个提交（${MOD_KEY}/Shift 点击）</span>
         <span class="spacer"></span>
         ${
           filter.multiCount === 2
@@ -279,7 +295,7 @@ export function renderLogFooter(filter: LogFilterState): string {
         ? `<button class="foot-btn" type="button" data-act="loadmorelog">${filter.loadingMore ? '加载中…' : '加载更早的提交'}</button>`
         : ''
     }
-    <span class="foot-hint"><kbd>↑</kbd><kbd>↓</kbd> 导航 · <kbd>⌘</kbd> 多选</span>`;
+    <span class="foot-hint"><kbd>↑</kbd><kbd>↓</kbd> 导航 · <kbd>${MOD_KEY}</kbd> 多选</span>`;
 }
 
 export function renderQuickChanges(

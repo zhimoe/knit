@@ -1,4 +1,5 @@
 import type { Repo } from '../types';
+import type { RepoFilter, RepoSort } from '../state';
 import { clockTime, highlightMatch, icon, langMeta, shortPath, timeCompact, tint } from './icons';
 import { dirtyTotal, esc } from './util';
 
@@ -9,6 +10,10 @@ export interface SidebarOptions {
   query: string;
   selectedId: string;
   lastRefresh: number;
+  rootPath?: string;
+  gitAvailable?: boolean;
+  repoFilter?: RepoFilter;
+  repoSort?: RepoSort;
 }
 
 export interface SidebarRender {
@@ -75,6 +80,69 @@ function renderRepoRow(repo: Repo, excluded: boolean, selectedId: string, query:
     </div>`;
 }
 
+function renderHandRow(repo: Repo, selectedId: string, query: string): string {
+  const total = dirtyTotal(repo);
+  const conflicted = repo.dirty.conflicted > 0;
+  const ahead =
+    repo.ahead && repo.ahead > 0
+      ? `<span class="sync-badge ahead" title="领先远端 ${repo.ahead} 个提交">${icon('arrow-up')}${repo.ahead}</span>`
+      : '';
+  const behind =
+    repo.behind && repo.behind > 0
+      ? `<span class="sync-badge behind" title="落后远端 ${repo.behind} 个提交">${icon('arrow-down')}${repo.behind}</span>`
+      : '';
+  const dirtyBadge = conflicted
+    ? `<span class="dirty-badge conf" title="${repo.dirty.conflicted} 个冲突文件">冲突 ${repo.dirty.conflicted}</span>`
+    : total > 0
+      ? `<span class="dirty-badge" title="${total} 个未提交更改">${total}</span>`
+      : '';
+  const branchText = repo.branch ?? (repo.detached ? 'detached' : 'HEAD');
+  const tag = repo.handId ? `hand:${repo.handId}` : 'wt';
+  return `
+    <div class="repo-row hand-row ${repo.id === selectedId ? 'active' : ''}"
+      role="listitem" tabindex="0" data-repo="${esc(repo.path)}"
+      title="Worktree · ${esc(shortPath(repo.path))}">
+      <span class="hand-pill">${esc(tag)}</span>
+      <span class="repo-info">
+        <span class="repo-line1">
+          <span class="repo-branch">${highlightMatch(branchText, query)}</span>
+          <span class="repo-badges">${ahead}${behind}${dirtyBadge}</span>
+        </span>
+      </span>
+    </div>`;
+}
+
+const matchesFilter = (repo: Repo, filter: RepoFilter): boolean => {
+  if (filter === 'dirty') return dirtyTotal(repo) > 0;
+  if (filter === 'sync') return (repo.ahead ?? 0) > 0 || (repo.behind ?? 0) > 0;
+  if (filter === 'conflict') return repo.dirty.conflicted > 0;
+  return true;
+};
+
+const sortRepos = (list: Repo[], sort: RepoSort): Repo[] => {
+  const out = [...list];
+  if (sort === 'recent') {
+    out.sort((a, b) => b.lastCommitAt - a.lastCommitAt || a.name.localeCompare(b.name));
+  } else if (sort === 'dirty') {
+    out.sort(
+      (a, b) =>
+        b.dirty.conflicted - a.dirty.conflicted ||
+        dirtyTotal(b) - dirtyTotal(a) ||
+        b.lastCommitAt - a.lastCommitAt ||
+        a.name.localeCompare(b.name),
+    );
+  } else {
+    out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  return out;
+};
+
+const SORT_LABELS: Record<RepoSort, string> = {
+  name: '名称',
+  recent: '最近提交',
+  dirty: '改动优先',
+};
+
 export const renderSidebar = ({
   repos,
   excluded,
@@ -82,39 +150,130 @@ export const renderSidebar = ({
   query,
   selectedId,
   lastRefresh,
+  rootPath = '',
+  gitAvailable = true,
+  repoFilter = 'all',
+  repoSort = 'name',
 }: SidebarOptions): SidebarRender => {
   const activeAll = repos.filter((repo) => !excluded.includes(repo.path));
   const excludedRepos = repos.filter((repo) => excluded.includes(repo.path));
-  const visible = activeAll.filter((repo) => matches(repo, query));
+  const normKey = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const activeByPath = new Map(activeAll.map((r) => [normKey(r.path), r]));
+  const handsByParent = new Map<string, Repo[]>();
+  const topRepos: Repo[] = [];
+  for (const r of activeAll) {
+    const parentKey = r.worktreeOf ? normKey(r.worktreeOf) : '';
+    if (parentKey && activeByPath.has(parentKey)) {
+      const list = handsByParent.get(parentKey) ?? [];
+      list.push(r);
+      handsByParent.set(parentKey, list);
+    } else {
+      topRepos.push(r);
+    }
+  }
+
+  const dirtyCount = activeAll.filter((r) => dirtyTotal(r) > 0).length;
+  const syncCount = activeAll.filter((r) => (r.ahead ?? 0) > 0 || (r.behind ?? 0) > 0).length;
+  const conflictCount = activeAll.filter((r) => r.dirty.conflicted > 0).length;
+  const effectiveFilter: RepoFilter = repoFilter === 'conflict' && conflictCount === 0 ? 'all' : repoFilter;
+
+  const visibleTop = sortRepos(
+    topRepos.filter((repo) => {
+      const selfHit = matchesFilter(repo, effectiveFilter) && matches(repo, query);
+      if (selfHit) return true;
+      const kids = handsByParent.get(normKey(repo.path)) ?? [];
+      return kids.some((k) => matchesFilter(k, effectiveFilter) && matches(k, query));
+    }),
+    repoSort,
+  );
+  const visible: Repo[] = [];
+  const rowsHtmlParts: string[] = [];
+  for (const repo of visibleTop) {
+    visible.push(repo);
+    rowsHtmlParts.push(renderRepoRow(repo, false, selectedId, query));
+    const kids = sortRepos(handsByParent.get(normKey(repo.path)) ?? [], 'recent');
+    for (const kid of kids) {
+      if (effectiveFilter !== 'all' && !matchesFilter(kid, effectiveFilter)) continue;
+      if (query.trim() && !matches(kid, query) && !matches(repo, query)) continue;
+      visible.push(kid);
+      rowsHtmlParts.push(renderHandRow(kid, selectedId, query));
+    }
+  }
   const matchedExcluded = excludedRepos.filter((repo) => matches(repo, query));
 
-  const metaParts = [
+  const metaTopParts = [
     `<span class="meta-strong">${activeAll.length} 个仓库</span>`,
     `<span class="dot">·</span>`,
     `<span>${excluded.length} 已排除</span>`,
   ];
-  if (query.trim()) {
-    metaParts.push(`<span class="dot">·</span><span>匹配 ${visible.length + matchedExcluded.length}</span>`);
+  if (query.trim() || effectiveFilter !== 'all') {
+    metaTopParts.push(`<span class="dot">·</span><span>显示 ${visible.length}</span>`);
   }
-  const meta = metaParts.join('');
+  const filterRow =
+    activeAll.length > 0
+      ? `<div class="sidebar-filter-row" role="group" aria-label="仓库状态筛选">
+          <button class="sf-chip${effectiveFilter === 'all' ? ' active' : ''}" type="button" data-repofilter="all">全部</button>
+          <button class="sf-chip${effectiveFilter === 'dirty' ? ' active' : ''}" type="button" data-repofilter="dirty">有改动${dirtyCount ? ` <b>${dirtyCount}</b>` : ''}</button>
+          <button class="sf-chip${effectiveFilter === 'sync' ? ' active' : ''}" type="button" data-repofilter="sync">待同步${syncCount ? ` <b>${syncCount}</b>` : ''}</button>
+          ${
+            conflictCount > 0
+              ? `<button class="sf-chip danger${effectiveFilter === 'conflict' ? ' active' : ''}" type="button" data-repofilter="conflict">冲突 <b>${conflictCount}</b></button>`
+              : ''
+          }
+        </div>`
+      : '';
+  const meta = `
+    <div class="list-meta-row">
+      <span class="list-meta-counts">${metaTopParts.join('')}</span>
+      ${
+        activeAll.length > 1
+          ? `<button class="sidebar-sort-btn" type="button" data-action="cycle-repo-sort" title="切换仓库排序方式（名称 / 最近提交 / 改动优先）">排序: ${SORT_LABELS[repoSort]}</button>`
+          : ''
+      }
+    </div>
+    ${filterRow}`;
 
   let html = '';
+  if (!gitAvailable) {
+    html += `
+      <div class="repo-list-empty" style="margin-bottom:8px;color:var(--red)">
+        ${icon('x')}
+        <div>未检测到 Git 可执行文件</div>
+        <div style="font-size:10.5px;color:var(--muted);line-height:1.5">请安装 Git for Windows（git-scm.com）并确保 git 已加入 PATH，然后重启 Knit。</div>
+      </div>`;
+  }
   if (!repos.length) {
-    html = `
+    html += !rootPath
+      ? `
+      <div class="repo-list-empty">
+        ${icon('folder')}
+        <div>尚未设置工作区根目录</div>
+        <div style="font-size:10.5px;color:var(--muted);line-height:1.5">选择一个存放代码仓库的文件夹，Knit 将自动发现其中的 Git 仓库。</div>
+        <button type="button" data-action="change-root">选择根目录</button>
+      </div>`
+      : `
       <div class="repo-list-empty">
         ${icon('folder')}
         <div>当前根目录还没有发现 Git 仓库</div>
         <button type="button" data-action="change-root">选择根目录</button>
       </div>`;
   } else if (!visible.length && !matchedExcluded.length) {
-    html = `
+    html +=
+      effectiveFilter !== 'all' && !query.trim()
+        ? `
+      <div class="repo-list-empty">
+        ${icon('check')}
+        <div>当前筛选下没有仓库</div>
+        <button type="button" data-repofilter="all">显示全部仓库</button>
+      </div>`
+        : `
       <div class="repo-list-empty">
         ${icon('search')}
         <div>没有匹配 “${esc(query)}” 的仓库</div>
         <button type="button" data-action="clear-repo-search">清除搜索</button>
       </div>`;
   } else {
-    html += visible.map((repo) => renderRepoRow(repo, false, selectedId, query)).join('');
+    html += rowsHtmlParts.join('');
   }
 
   if (excludedRepos.length || excluded.length) {

@@ -34,7 +34,7 @@ import { renderRepoModal } from './views/repo-modal';
 import { renderSettingsModal } from './views/settings';
 import { renderShelf } from './views/shelf';
 import { renderSidebar } from './views/sidebar';
-import { changeKey, dirtyTotal, esc } from './views/util';
+import { changeKey, dirtyTotal, esc, shortcut } from './views/util';
 import { renderWorktreeModal } from './views/worktree';
 import {
   $,
@@ -201,12 +201,56 @@ export function renderModal(): void {
       busy: state.branchModal.busy,
       filter: state.branchModal.filter,
       editingRemote: state.branchModal.editingRemote,
+      editingBranch: state.branchModal.editingBranch,
     });
+    return;
+  }
+  if (m.kind === 'identity' && repo) {
+    const { name, email, saving } = m.data;
+    root.innerHTML = `
+      <div class="modal-backdrop" data-modal-backdrop="1">
+        <div class="modal" role="dialog" aria-modal="true" aria-label="配置 Git 提交身份">
+          <div class="modal-head">
+            <span class="modal-head-icon">${icon('user')}</span>
+            <span class="modal-head-text">
+              <span class="modal-title">配置 Git 提交身份</span>
+              <span class="modal-sub">Git 提交前需要设置 user.name 与 user.email（${esc(repo.name)}）</span>
+            </span>
+          </div>
+          <div class="modal-body">
+            <div class="field-group">
+              <label class="field-label" for="idNameInput">用户名（user.name）</label>
+              <input class="field-input" id="idNameInput" value="${esc(name)}" placeholder="例：Zhang San" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="idEmailInput">邮箱（user.email）</label>
+              <input class="field-input" id="idEmailInput" value="${esc(email)}" placeholder="例：you@example.com" autocomplete="off" spellcheck="false">
+            </div>
+            <label class="check-wrap" style="margin-top:4px">
+              <input type="checkbox" id="idGlobalCheck" checked>
+              <span class="check-box">${icon('check')}</span>
+              <span>写入全局 Git 配置（--global，所有仓库生效）</span>
+            </label>
+          </div>
+          <div class="modal-foot">
+            <span class="spacer"></span>
+            <button class="btn" type="button" data-modal-close="1">取消</button>
+            <button class="btn primary" type="button" id="saveIdentityBtn" ${saving ? 'disabled' : ''}>${
+              saving ? '保存并提交中…' : '保存并继续提交'
+            }</button>
+          </div>
+        </div>
+      </div>`;
     return;
   }
   if (m.kind === 'settings' && state.host) {
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    root.innerHTML = renderSettingsModal({ host: state.host, theme, saving: m.saving });
+    root.innerHTML = renderSettingsModal({
+      host: state.host,
+      theme,
+      saving: m.saving,
+      agentConfigPath: state.config?.configPath ?? '',
+    });
     return;
   }
   if (m.kind === 'reflog' && state.reflog && repo) {
@@ -237,6 +281,7 @@ export function renderModal(): void {
       state.worktree.items,
       currentCommit()?.shortHash ?? 'HEAD',
       state.worktree.busy,
+      state.selectedPath,
     );
     return;
   }
@@ -251,8 +296,8 @@ export function renderSidebarOnly(): void {
   const rootPath = state.host?.root ?? '';
   const rootNameEl = document.getElementById('rootName');
   const rootPathEl = document.getElementById('rootPath');
-  if (rootNameEl) rootNameEl.textContent = rootPath ? basenameOf(rootPath.replace(/\/+$/, '')) : '…';
-  if (rootPathEl) rootPathEl.textContent = rootPath ? shortPath(rootPath) : '…';
+  if (rootNameEl) rootNameEl.textContent = rootPath ? basenameOf(rootPath.replace(/\/+$/, '')) : '选择工作区根目录';
+  if (rootPathEl) rootPathEl.textContent = rootPath ? shortPath(rootPath) : '尚未设置根目录，点击选择…';
 
   const side = renderSidebar({
     repos: state.repos,
@@ -261,7 +306,17 @@ export function renderSidebarOnly(): void {
     query: state.query,
     selectedId: repo?.id ?? '',
     lastRefresh: state.lastRefresh,
+    rootPath,
+    gitAvailable: state.host?.gitAvailable !== false,
+    repoFilter: state.repoFilter,
+    repoSort: state.repoSort,
   });
+
+  const fetchAllBtn = document.getElementById('fetchAllBtn') as HTMLButtonElement | null;
+  if (fetchAllBtn) {
+    fetchAllBtn.disabled = state.fetchAllBusy || side.activeCount === 0;
+    fetchAllBtn.classList.toggle('busy', state.fetchAllBusy);
+  }
 
   const searchInput = document.getElementById('repoSearch') as HTMLInputElement | null;
   if (searchInput) {
@@ -392,11 +447,19 @@ export function renderLogArea(): void {
   const repo = selectedRepo();
   const listEl = $('#commitList');
   if (!repo) {
-    $('#logRepoName').textContent = '选择一个仓库';
-    $('#logRepoPath').textContent = '左侧列表点击一个仓库，或按 ⌘P 搜索';
+    const hasRoot = Boolean(state.host?.root);
+    $('#logRepoName').textContent = hasRoot ? '选择一个仓库' : '设置工作区根目录';
+    $('#logRepoPath').textContent = hasRoot
+      ? `左侧列表点击一个仓库，或按 ${shortcut('P')} 搜索`
+      : '点击左侧「选择根目录」指向存放 Git 项目的文件夹';
     $('#logFilters').innerHTML = '';
-    $('#logBanner').innerHTML = '';
-    listEl.innerHTML = `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>还没有选中仓库</strong><span>在左侧工作区选择一个仓库开始</span></div>`;
+    $('#logBanner').innerHTML =
+      state.host?.gitAvailable === false
+        ? `<div class="filter-banner"><span style="color:var(--red)">${icon('x')} 未检测到 Git，请先安装 Git for Windows（git-scm.com）并确保 git 在 PATH 中</span></div>`
+        : '';
+    listEl.innerHTML = hasRoot
+      ? `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>还没有选中仓库</strong><span>在左侧工作区选择一个仓库开始</span></div>`
+      : `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>欢迎使用 Knit</strong><span>先选择一个代码根目录，自动发现并管理其中的 Git 仓库</span><button class="btn primary" type="button" data-action="change-root" style="margin-top:8px">选择根目录</button></div>`;
     $('#logFoot').innerHTML = '';
     $('#quickChanges').innerHTML = '';
     return;
@@ -422,7 +485,11 @@ export function renderLogArea(): void {
   const pane = document.getElementById('logPane');
   if (pane) pane.style.setProperty('--graph-w', `${logGraphWidth(commits)}px`);
   $('#logFilters').innerHTML = renderLogFilters(repo, filter);
-  $('#logBanner').innerHTML = renderLogBanner(filter);
+  const gitWarnBanner =
+    state.host?.gitAvailable === false
+      ? `<div class="filter-banner"><span style="color:var(--red)">${icon('x')} 未检测到 Git，请先安装 Git for Windows（git-scm.com）并确保 git 在 PATH 中</span></div>`
+      : '';
+  $('#logBanner').innerHTML = gitWarnBanner + renderLogBanner(filter);
 
   const prevScrollTop = listEl.scrollTop || state.logScrollTop;
   listEl.innerHTML = renderLogRows(repo, commits, currentCommitIndex(), {
@@ -500,7 +567,7 @@ export function renderChangesArea(): void {
     return;
   }
 
-  head.innerHTML = renderChangesHead({ repo, files: state.changes });
+  head.innerHTML = renderChangesHead({ repo, files: state.changes, opState: state.opState });
   treePanel.innerHTML = renderChangesTreePanel(state.changes, state.selectedChangeKey, state.worktreeCollapsed);
   const selectAll = document.getElementById('selectAllChanges') as HTMLInputElement | null;
   if (selectAll) {
@@ -539,6 +606,8 @@ export function renderChangesArea(): void {
       files: state.changes,
       message: state.msg,
       amend: state.amend,
+      allowNoVerify: Boolean(state.host?.allowNoVerify),
+      noVerify: state.noVerify,
       draft: state.draft,
       busy: state.busy === '提交中…',
       aiBusy: state.agentOneShot === 'commit' && state.agentRunning,

@@ -1,9 +1,11 @@
 ## Agent / terminal sessions (docs/05).
 ##
-## Design constraint: nimi's only streaming channel is `window.eval`. A session
-## therefore runs inside one background worker, reads stdout line by line and
-## pushes `agent:output` events. `Agent.write`/`Agent.stop` reach the same
-## process through a small locked registry.
+## Session transport: a session runs inside one background worker, reads stdout
+## line by line, and pushes `agent:output` events via Nimi's lock-free
+## `queuePageEvent` (`window.nimi.on`). `Agent.write`/`Agent.stop` reach the
+## same process through a small locked registry. (Nimi v0.6.8 also provides a
+## dedicated streaming IPC worker channel when bidirectional/ConPTY streaming
+## is needed.)
 ##
 ## The prompt is assembled and written to `.git/knit/session/<id>/prompt.md`
 ## by the host, exactly as docs/05 §3 describes. Skills are inlined (bounded)
@@ -45,23 +47,41 @@ type
 const DefaultAgentsJson = """
 {
   "schemaVersion": 1,
-  "defaultAgent": "pi",
+  "defaultAgent": "codex",
   "concurrency": 2,
   "agents": [
-    {
-      "id": "pi",
-      "label": "Pi",
-      "command": "pi",
-      "promptArg": ["-p", "@{promptFile}", "--no-session"],
-      "env": {},
-      "cwd": "{repo}"
-    },
     {
       "id": "codex",
       "label": "Codex",
       "command": "codex",
       "promptArg": ["exec", "--skip-git-repo-check", "-"],
       "stdinFirstLine": null,
+      "env": {},
+      "cwd": "{repo}"
+    },
+    {
+      "id": "claude",
+      "label": "Claude",
+      "command": "claude",
+      "promptArg": ["-p"],
+      "stdinFirstLine": null,
+      "env": {},
+      "cwd": "{repo}"
+    },
+    {
+      "id": "gemini",
+      "label": "Gemini",
+      "command": "gemini",
+      "promptArg": [],
+      "stdinFirstLine": null,
+      "env": {},
+      "cwd": "{repo}"
+    },
+    {
+      "id": "pi",
+      "label": "Pi",
+      "command": "pi",
+      "promptArg": ["-p", "@{promptFile}", "--no-session"],
       "env": {},
       "cwd": "{repo}"
     }
@@ -131,8 +151,34 @@ proc readConfig*(): AgentsConfig =
         list.add s.getStr("")
       result.modes[mode] = list
 
+proc detectAgentCommand*(command: string): string =
+  ## Resolve an agent CLI command without spawning a subprocess (docs/05 §2).
+  let cmd = command.strip()
+  if cmd.len == 0:
+    return ""
+  if fileExists(cmd):
+    return cmd
+  let inPath = findExe(cmd)
+  if inPath.len > 0:
+    return inPath
+  when defined(windows):
+    let appData = getEnv("APPDATA")
+    if appData.len > 0:
+      for ext in [".cmd", ".exe", ".bat"]:
+        let npmShim = appData / "npm" / (cmd & ext)
+        if fileExists(npmShim):
+          return npmShim
+  ""
+
 proc agentJson(entry: AgentEntry): JsonNode =
-  %*{"id": entry.id, "label": entry.label, "command": entry.command}
+  let resolved = detectAgentCommand(entry.command)
+  %*{
+    "id": entry.id,
+    "label": (if entry.label.len > 0: entry.label else: entry.id),
+    "command": entry.command,
+    "available": resolved.len > 0,
+    "resolvedCommand": resolved,
+  }
 
 proc skillsJson(config: AgentsConfig): JsonNode =
   result = newJArray()
@@ -434,6 +480,16 @@ proc writeSession*(sessionId, chunk: string): bool =
   except CatchableError:
     result = false
 
+proc resolveTerminalCommand*(settings: Settings): tuple[command: string, args: seq[string]] =
+  ## Resolve the interactive terminal shell & args from user settings, falling
+  ## back to `COMSPEC` / `cmd.exe` on Windows or `SHELL` / `/bin/sh` on POSIX.
+  let configured = settings.terminalShell.strip()
+  if configured.len > 0:
+    return (configured, settings.terminalArgs)
+  let fallback = when defined(windows): getEnv("COMSPEC", "cmd.exe")
+                 else: getEnv("SHELL", "/bin/sh")
+  (fallback, settings.terminalArgs)
+
 proc startSession*(repoPath, sessionId, mode, rev: string,
                    selectedSkills: seq[string], agentId: string,
                    cols, rows: int): JsonNode =
@@ -441,11 +497,12 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
   ## `agent:output` events and a final `agent:exit`.
   let config = readConfig()
   var entry: AgentEntry
+  var termArgs: seq[string] = @[]
   var found = false
   if mode == "term":
-    let shell = when defined(windows): getEnv("COMSPEC", "cmd.exe")
-                else: getEnv("SHELL", "/bin/sh")
-    entry = AgentEntry(id: "term", label: "终端", command: shell,
+    let resolved = resolveTerminalCommand(loadSettings())
+    termArgs = resolved.args
+    entry = AgentEntry(id: "term", label: "终端", command: resolved.command,
                        promptArg: @[], cwd: "{repo}")
     found = true
   else:
@@ -492,7 +549,7 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
   var args: seq[string]
   var stdinPrompt = ""
   if mode == "term":
-    args = @[]
+    args = termArgs
   else:
     var usesPromptFile = false
     for arg in entry.promptArg:
@@ -510,17 +567,27 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
         except CatchableError:
           stdinPrompt = ""
 
+  var spawnCommand = entry.command
+  if mode != "term":
+    let detected = detectAgentCommand(entry.command)
+    if detected.len == 0:
+      let msg = "未找到命令 \"" & entry.command & "\"，请先安装对应 CLI 或编辑配置：" & configPath()
+      emitEvent("agent:exit", %*{"sessionId": sessionId, "code": -1, "error": msg})
+      return %*{"code": -1, "error": msg}
+    spawnCommand = detected
+
   var process: Process
   try:
     const procOpts = when defined(windows): {poUsePath, poStdErrToStdOut, poDaemon}
                      else: {poUsePath, poStdErrToStdOut}
-    process = startProcess(entry.command, args = args, workingDir = repoPath,
+    process = startProcess(spawnCommand, args = args, workingDir = repoPath,
                            env = sessionEnv(entry, repoPath),
                            options = procOpts)
   except OSError as e:
+    let errMsg = decodeProcessOutput(e.msg)
     emitEvent("agent:exit", %*{"sessionId": sessionId, "code": -1,
-      "error": e.msg})
-    return %*{"code": -1, "error": e.msg}
+      "error": errMsg})
+    return %*{"code": -1, "error": errMsg}
 
   acquire(sessionLock)
   liveSessions[sessionId] = LiveSession(process: process)
@@ -553,11 +620,12 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
     let output = process.outputStream
     var line = ""
     while output.readLine(line):
-      collected.add line
+      let clean = decodeProcessOutput(line.strip(leading = false, trailing = true, chars = {'\r'}))
+      collected.add clean
       collected.add '\n'
       if collected.len > 64_000:
         collected.setLen(64_000)
-      pending.add line
+      pending.add clean
       pending.add '\n'
       if epochTime() - lastFlush >= 0.1 or pending.len > 8192:
         flush()

@@ -1,24 +1,32 @@
 import type { Draft } from '../draft';
-import type { DiffFile, FileEntry, ImagePreview, Repo } from '../types';
+import type { DiffFile, FileEntry, ImagePreview, Repo, RepoOpState } from '../types';
 import { absTime, icon } from './icons';
 import { buildPathTree, countTreeFiles, type PathTreeNode } from './details';
 import { renderDiffBlock } from './diff';
-import { changeKey, esc, relativeDraftTime, statusClass } from './util';
+import { changeKey, esc, relativeDraftTime, shortcut, statusClass } from './util';
 
 export const stagedFiles = (files: FileEntry[]): FileEntry[] => files.filter((file) => file.group === 'staged');
 
 export interface ChangesHeadOptions {
   repo: Repo;
   files: FileEntry[];
+  opState?: RepoOpState;
 }
 
-export function renderChangesHead({ repo, files }: ChangesHeadOptions): string {
+const OP_LABELS: Record<Exclude<RepoOpState, ''>, string> = {
+  merge: '合并',
+  'cherry-pick': 'Cherry-pick',
+  revert: 'Revert',
+};
+
+export function renderChangesHead({ repo, files, opState = '' }: ChangesHeadOptions): string {
   const hasChanges = files.length > 0;
   const stagedCount = stagedFiles(files).length;
   const untrackedCount = files.filter((f) => f.untracked).length;
   const conflictCount = files.filter((f) => f.conflict).length;
   const totalAdd = files.reduce((s, f) => s + Math.max(0, f.additions), 0);
   const totalDel = files.reduce((s, f) => s + Math.max(0, f.deletions), 0);
+  const opLabel = opState ? OP_LABELS[opState] : '';
 
   return `
     <span class="cv-head-icon ${hasChanges ? '' : 'clean'}">${icon(hasChanges ? 'file' : 'check')}</span>
@@ -27,6 +35,7 @@ export function renderChangesHead({ repo, files }: ChangesHeadOptions): string {
         <button class="branch-pill" type="button" data-action="open-branches" title="管理分支">${icon('branch')}<span>${esc(
           repo.branch ?? 'detached',
         )}</span></button>
+        ${opLabel ? `<span class="mbadge warn" style="margin-left:6px">${esc(opLabel)}进行中</span>` : ''}
       </div>
       <div class="cv-head-sub">
         ${
@@ -46,13 +55,19 @@ export function renderChangesHead({ repo, files }: ChangesHeadOptions): string {
     <span class="spacer"></span>
     <div class="cv-head-actions">
       ${
-        conflictCount > 0
-          ? `<button class="btn danger" type="button" data-act="merge-abort" style="height:26px;font-size:10px">中止合并</button>`
-          : ''
+        opState
+          ? `<button class="btn primary" type="button" data-opaction="${esc(opState)}:continue" style="height:26px;font-size:10px" ${
+              conflictCount > 0 ? 'disabled title="请先解决所有冲突文件"' : ''
+            }>继续${esc(opLabel)}</button>
+             <button class="btn danger" type="button" data-opaction="${esc(opState)}:abort" style="height:26px;font-size:10px">中止${esc(opLabel)}</button>`
+          : conflictCount > 0
+            ? `<button class="btn danger" type="button" data-act="merge-abort" style="height:26px;font-size:10px">中止合并</button>`
+            : ''
       }
       ${
         hasChanges
-          ? `<button class="cv-full-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">${icon('expand')} 全页 Diff</button>
+          ? `<button class="cv-full-btn" type="button" data-act="stash-push" title="暂存全部未提交改动（含未跟踪文件）到 git stash">${icon('layers')} Stash</button>
+             <button class="cv-full-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">${icon('expand')} 全页 Diff</button>
              <span class="cv-head-hint">勾选即暂存（git add），右下提交</span>`
           : ''
       }
@@ -230,13 +245,15 @@ export interface CommitBoxOptions {
   files: FileEntry[];
   message: string;
   amend: boolean;
+  allowNoVerify?: boolean;
+  noVerify?: boolean;
   draft: Draft | null;
   busy: boolean;
   aiBusy: boolean;
 }
 
 export function renderCommitBox(opts: CommitBoxOptions): string {
-  const { repo, files, message, amend, draft, busy, aiBusy } = opts;
+  const { repo, files, message, amend, allowNoVerify = false, noVerify = false, draft, busy, aiBusy } = opts;
   const staged = stagedFiles(files);
   const add = staged.reduce((s, f) => s + Math.max(0, f.additions), 0);
   const del = staged.reduce((s, f) => s + Math.max(0, f.deletions), 0);
@@ -270,7 +287,16 @@ export function renderCommitBox(opts: CommitBoxOptions): string {
           <span class="check-box">${icon('check')}</span>
           <span>Amend 修改上次提交</span>
         </label>
-        <div class="cc-hint">勾选左侧文件即暂存；<kbd>⌘↵</kbd> 提交</div>
+        ${
+          allowNoVerify
+            ? `<label class="check-wrap" title="跳过 pre-commit / commit-msg hooks（已在设置中开启）">
+                <input type="checkbox" id="noVerify" ${noVerify ? 'checked' : ''}>
+                <span class="check-box">${icon('check')}</span>
+                <span style="color:var(--orange)">跳过 hooks (--no-verify)</span>
+              </label>`
+            : ''
+        }
+        <div class="cc-hint">勾选左侧文件即暂存；<kbd>${shortcut('↵')}</kbd> 提交</div>
       </div>
       <div class="cc-editor">
         <div class="cc-editor-head">
@@ -292,7 +318,7 @@ export function renderCommitBox(opts: CommitBoxOptions): string {
           </button>
         </div>
         <textarea id="msgBox" class="message-area" spellcheck="false" autocomplete="off"
-          placeholder="描述这次更改…（⌘↵ 提交）">${esc(message)}</textarea>
+          placeholder="描述这次更改…（${shortcut('↵')} 提交）">${esc(message)}</textarea>
         <div class="cc-editor-foot">
           <span class="draft-note${draft && message.trim() ? ' restored' : ''}" id="draftNote">${noteHtml}</span>
           <span class="spacer"></span>
@@ -303,7 +329,7 @@ export function renderCommitBox(opts: CommitBoxOptions): string {
       </div>
       <div class="cc-actions">
         <button class="commit-btn" type="button" id="commitBtn" data-commit="normal" ${canCommit ? '' : 'disabled'}>
-          ${busy ? '提交中…' : amend ? '修改提交' : '提交'} <kbd>⌘↵</kbd>
+          ${busy ? '提交中…' : amend ? '修改提交' : '提交'} <kbd>${shortcut('↵')}</kbd>
         </button>
         <div class="cc-actions-row">
           <button class="btn" type="button" data-commit="push" ${canCommit ? '' : 'disabled'}>提交并推送</button>

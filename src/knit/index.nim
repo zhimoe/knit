@@ -29,6 +29,11 @@ proc skippedName(name: string, globs: seq[string]): bool =
     return true
   if name.startsWith("."):
     return true            # hidden dirs are skipped by default (docs/04 §3.1)
+  when defined(windows):
+    # Skip Windows system/profile noise if a user explicitly picks a drive or home dir.
+    let low = name.toLowerAscii()
+    if low in ["appdata", "$recycle.bin", "system volume information", "windows", "programdata"]:
+      return true
   for glob in globs:
     if name == glob:
       return true
@@ -100,7 +105,7 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
         path: normalizePath(child),
         ahead: -1,
         behind: -1,
-        lang: langOf(name))
+        lang: detectRepoLang(child))
       res.repos.add repo
       # Found a repo: do not descend (nested repos stay invisible on purpose).
       continue
@@ -129,6 +134,44 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
       reposByParent.mgetOrPut(p, @[]).add r
   scanInto(root, depth, excludeGlobs, prev.dirMtimes, prev.dirSubdirs,
            reposByParent, cacheUsable, result)
+  # Also discover active Knit Hand worktrees under `<root>/.knit/hands/` (docs/05 §1),
+  # which are deliberately outside regular repos and hidden under `.knit/`.
+  let handsDir = root / ".knit" / "hands"
+  if dirExists(handsDir):
+    var seen: Table[string, bool]
+    var byRealPath: Table[string, string]
+    for r in result.repos:
+      seen[r.path] = true
+      try:
+        byRealPath[normalizePath(expandFilename(r.path))] = r.path
+      except OSError:
+        discard
+    try:
+      for kind, child in walkDir(handsDir, relative = false, checkDir = true):
+        if kind == pcDir and isRepoDir(child):
+          let normChild = normalizePath(child)
+          if not seen.hasKey(normChild):
+            seen[normChild] = true
+            let wtMeta = detectWorktreeMeta(child)
+            var parentPath = wtMeta.worktreeOf
+            if parentPath.len > 0:
+              try:
+                let realParent = normalizePath(expandFilename(parentPath))
+                if byRealPath.hasKey(realParent):
+                  parentPath = byRealPath[realParent]
+              except OSError:
+                discard
+            result.repos.add Repo(
+              id: repoId(child),
+              name: child.lastPathPart,
+              path: normChild,
+              ahead: -1,
+              behind: -1,
+              lang: detectRepoLang(child),
+              worktreeOf: parentPath,
+              handId: wtMeta.handId)
+    except OSError:
+      discard
   result.repos.sort(proc(a, b: Repo): int = cmp(a.path, b.path))
   result.ms = (getMonoTime() - start).inMilliseconds
 

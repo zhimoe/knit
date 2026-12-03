@@ -34,16 +34,24 @@ esac
 command -v zig >/dev/null || { echo "error: zig not found" >&2; exit 1; }
 command -v nim >/dev/null || { echo "error: nim not found" >&2; exit 1; }
 
-echo "[1/4] Building frontend (web/dist)..."
+echo "[1/5] Building frontend (web/dist)..."
 (cd web && bun run build && bunx -p typescript tsc --noEmit)
 
 CC_DIR="$(mktemp -d)"
 CACHE_DIR="$(mktemp -d)"
 trap 'rm -rf "$CC_DIR" "$CACHE_DIR"' EXIT HUP INT TERM
 
+if [ ! -f "$ROOT/resources/knit.ico" ]; then
+  python3 "$ROOT/scripts/gen-icons.py" "$ROOT/resources"
+fi
+
+echo "[2/5] Compiling Windows PE resources (icon, manifest, version info)..."
+RES_FILE="$CC_DIR/knit.res"
+zig rc /c 65001 /fo "$RES_FILE" -- "$ROOT/resources/knit.rc"
+
 cat > "$CC_DIR/cc" <<EOF
 #!/bin/sh
-exec zig cc -target "$TARGET" "\$@"
+exec zig cc -target "$TARGET" -Wno-error=incompatible-pointer-types "\$@"
 EOF
 chmod +x "$CC_DIR/cc"
 
@@ -51,7 +59,7 @@ OUT_DIR="$ROOT/dist/$BUNDLE_NAME"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
-echo "[2/4] Cross-compiling $BUNDLE_NAME/knit.exe ($TARGET, embedded web + WebView2Loader)..."
+echo "[3/5] Cross-compiling $BUNDLE_NAME/knit.exe ($TARGET, embedded web + WebView2Loader + PE resources)..."
 nim c \
   --os:windows \
   --cpu:"$CPU" \
@@ -64,6 +72,7 @@ nim c \
   --passC:-Os \
   --passL:-Wl,--subsystem,windows \
   --passL:-s \
+  --passL:"$RES_FILE" \
   --clang.exe:"$CC_DIR/cc" \
   --clang.linkerexe:"$CC_DIR/cc" \
   --nimcache:"$CACHE_DIR" \
@@ -72,7 +81,7 @@ nim c \
   -o:"$OUT_DIR/knit.exe" \
   src/main.nim
 
-echo "[3/4] Assembling portable package..."
+echo "[4/5] Assembling portable package..."
 if [ "$ARCH" = "arm64" ]; then
   cp "$OUT_DIR/knit.exe" "$ROOT/dist/knit-arm64.exe"
 else
@@ -85,17 +94,18 @@ cat > "$OUT_DIR/README.txt" <<'EOF'
 Knit — Windows 绿色免安装版
 
 使用方式：
-1. 双击 knit.exe 即可直接运行，无需安装。
-2. 便携模式：本目录包含 knit.portable 标记文件，所有设置、仓库索引缓存与日志均保存在本目录的 data/ 文件夹中，不写入系统注册表或 %APPDATA%。
-3. 单文件运行：即使单独把 knit.exe 复制到其他可写目录双击，也会自动释放内嵌的 WebView2Loader.dll 与前端资源，并将数据保存在 %APPDATA%\knit。
+1. 请先将压缩包完整解压到任意可写目录（切勿直接在压缩包预览窗口内双击），再运行 knit.exe。
+2. 首次运行如遇到 Windows Defender SmartScreen 提示，点击「更多信息」→「仍要运行」即可。
+3. 便携模式：本目录包含 knit.portable 标记文件，所有设置、仓库索引缓存与日志均保存在本目录的 data/ 文件夹中，不写入系统注册表或 %APPDATA%。
+4. 单文件运行：即使单独把 knit.exe 复制到其他可写目录双击，也会自动释放内嵌的 WebView2Loader.dll，并将数据保存在 %APPDATA%\knit。
 
 运行环境要求：
 - Windows 10 / 11 (x64)
-- 已安装 Git for Windows（确保 git 在 PATH 中）
+- 已安装 Git for Windows（https://git-scm.com/download/win，建议加入 PATH）
 - Microsoft Edge WebView2 Runtime（Windows 11 默认内置，Windows 10 大多数系统已随 Edge 内置）
 EOF
 
-echo "[4/4] Creating zip archive..."
+echo "[5/5] Creating zip archive..."
 rm -f "$ROOT/dist/$BUNDLE_NAME.zip"
 (cd "$ROOT/dist" && zip -q -r "$BUNDLE_NAME.zip" "$BUNDLE_NAME")
 

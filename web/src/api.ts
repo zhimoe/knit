@@ -1,4 +1,4 @@
-// Typed wrappers over Nimi v0.2.0's IPC bridge (docs/03 §3).
+// Typed wrappers over Nimi v0.6.8's IPC bridge (docs/03 §3).
 //
 // Background methods (`Repo.*`, `Log.*`, `Diff.*`, …) run on Nimi's GC-free
 // worker pool, support AbortSignal cancellation via `window.nimi.stream`, and
@@ -247,8 +247,13 @@ export const api = {
 
   discard: (path: string, files: string[]) => call<{ ok: boolean }>('Stage.discard', { path, files }),
 
-  commit: (path: string, message: string, amend: boolean, push: boolean) =>
-    call<CommitResult>('Commit.create', { path, message, amend, push }),
+  commit: (path: string, message: string, amend: boolean, push: boolean, noVerify = false) =>
+    call<CommitResult>('Commit.create', { path, message, amend, push, noVerify }),
+
+  getIdentity: (path: string) => call<{ name: string; email: string }>('Repo.getIdentity', { path }),
+
+  setIdentity: (path: string, name: string, email: string, global = false) =>
+    call<{ ok: boolean }>('Repo.setIdentity', { path, name, email, global }),
 
   cherryPick: (path: string, hash: string) => call<{ ok: boolean }>('Commit.cherryPick', { path, hash }),
 
@@ -284,7 +289,11 @@ export const api = {
 
   shelfSave: (path: string) => call<{ ok: boolean; file: string }>('Shelf.save', { path }),
 
-  shelfApply: (path: string, id: string) => call<{ ok: boolean }>('Shelf.apply', { path, id }),
+  shelfStashPush: (path: string, message = '') =>
+    call<{ ok: boolean; message: string }>('Shelf.stashPush', { path, message }),
+
+  shelfApply: (path: string, id: string, pop = false) =>
+    call<{ ok: boolean }>('Shelf.apply', { path, id, pop }),
 
   shelfDrop: (path: string, id: string) => call<{ ok: boolean }>('Shelf.drop', { path, id }),
 
@@ -389,6 +398,21 @@ export const api = {
 
   branchMergeAbort: (path: string) => call<{ ok: boolean }>('Branch.mergeAbort', { path }),
 
+  branchRename: (path: string, oldName: string, newName: string) =>
+    call<{ ok: boolean }>('Branch.rename', { path, oldName, newName }),
+
+  branchDeleteRemote: (path: string, remoteRef: string) =>
+    call<{ ok: boolean }>('Branch.deleteRemote', { path, remoteRef }),
+
+  branchRebase: (path: string, onto: string) =>
+    call<{ ok: boolean; conflict: boolean; conflicts?: string[]; output?: string }>('Branch.rebase', {
+      path,
+      onto,
+    }),
+
+  branchOpAction: (path: string, op: 'merge' | 'cherry-pick' | 'revert', action: 'continue' | 'abort' | 'skip') =>
+    call<{ ok: boolean; conflict: boolean; conflicts?: string[] }>('Branch.opAction', { path, op, action }),
+
   rebasePlan: (path: string, onto: string) =>
     call<{ commits: RebaseCommit[]; onto: string }>('Rebase.plan', { path, onto }),
 
@@ -404,7 +428,7 @@ export const api = {
   async fullDiff(diff: DiffFile): Promise<DiffFile> {
     if (!diff.truncated || !diff.token) return diff;
     if (diff.hunks.length > 0) return diff;
-    // Fast path via Nimi v0.2.0 mounted `/blobs` VFS when available; fall back to `Diff.chunk`.
+    // Fast path via Nimi v0.6.8 mounted `/blobs` VFS when available; fall back to `Diff.chunk`.
     try {
       const resp = await fetch(`/blobs/${diff.token}.json`);
       if (resp.ok) {
@@ -471,7 +495,7 @@ function dispatchHostEvent(name: EventName, rawPayload: unknown): void {
 export function installEventBridge(): void {
   if (bridgeInstalled) return;
   bridgeInstalled = true;
-  // Subscribe to Nimi v0.2.0 native host -> page push events (`window.nimi.on`).
+  // Subscribe to Nimi v0.6.8 native host -> page push events (`window.nimi.on`).
   try {
     const b = window.nimi ?? window.mygo;
     if (b && typeof b.on === 'function') {

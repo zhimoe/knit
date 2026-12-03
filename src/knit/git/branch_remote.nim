@@ -121,6 +121,59 @@ proc mergeInProgress*(repoPath: string): bool =
   let gd = gitDirOf(repoPath)
   gd.len > 0 and fileExists(gd / "MERGE_HEAD")
 
+proc activeRepoOp*(repoPath: string): string =
+  ## Detect in-progress multi-step git operation via `.git/*_HEAD` markers.
+  let gd = gitDirOf(repoPath)
+  if gd.len == 0:
+    return ""
+  if fileExists(gd / "MERGE_HEAD"): return "merge"
+  if fileExists(gd / "CHERRY_PICK_HEAD"): return "cherry-pick"
+  if fileExists(gd / "REVERT_HEAD"): return "revert"
+  ""
+
+proc repoOpAction*(repoPath, op, action: string): GitResult =
+  ## Execute `--continue` / `--abort` / `--skip` for merge, cherry-pick, or revert.
+  if op notin ["merge", "cherry-pick", "revert"]:
+    return GitResult(code: -1, error: "不支持的操作类型：" & op)
+  if action notin ["continue", "abort", "skip"]:
+    return GitResult(code: -1, error: "不支持的动作：" & action)
+  if op == "merge" and action == "skip":
+    return GitResult(code: -1, error: "merge 不支持 --skip")
+  let extraEnv = if action == "continue": @[("GIT_EDITOR", "true")] else: @[]
+  runGit(repoPath, [op, "--" & action], timeoutMs = 120_000,
+         extraEnv = extraEnv, retryLock = true)
+
+proc renameBranch*(repoPath, oldName, newName: string,
+                   protectedBranches: seq[string] = @["main", "master"]): GitResult =
+  let src = oldName.strip()
+  let dst = newName.strip()
+  if src.len == 0 or dst.len == 0:
+    return GitResult(code: -1, error: "分支名不能为空")
+  if src == dst:
+    return GitResult(code: 0)
+  if src in protectedBranches:
+    return GitResult(code: -1, error: "受保护分支 " & src & " 禁止重命名")
+  runGit(repoPath, ["branch", "-m", src, dst], timeoutMs = 60_000, retryLock = true)
+
+proc deleteRemoteBranch*(repoPath, remoteRef: string,
+                         protectedBranches: seq[string] = @["main", "master"]): GitResult =
+  let clean = remoteRef.strip()
+  let slash = clean.find('/')
+  if slash <= 0 or slash >= clean.len - 1:
+    return GitResult(code: -1, error: "无效的远端分支名：" & clean)
+  let remote = clean[0 ..< slash]
+  let branch = clean[slash + 1 .. ^1]
+  if branch in protectedBranches:
+    return GitResult(code: -1, error: "受保护远端分支 " & branch & " 禁止删除")
+  runGit(repoPath, ["push", remote, "--delete", branch], timeoutMs = 300_000)
+
+proc rebaseOntoBranch*(repoPath, onto: string): GitResult =
+  let clean = onto.strip()
+  if clean.len == 0:
+    return GitResult(code: -1, error: "目标分支不能为空")
+  bookmarkBefore(repoPath, "rebase")
+  runGit(repoPath, ["rebase", clean], timeoutMs = 120_000, retryLock = true)
+
 proc listWorktrees*(repoPath: string): GitResult =
   runGit(repoPath, ["worktree", "list", "--porcelain"])
 

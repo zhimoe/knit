@@ -10,8 +10,10 @@ NIMI_SRC="${NIMI_SRC:-../nimi/src}"
 echo "=== version SSOT check ==="
 NIM_VER="$(sed -n 's/.*KnitVersion\* = "\([^"]*\)".*/\1/p' src/knit/env.nim)"
 JSON_VER="$(python3 -c 'import json; print(json.load(open("nimi.json"))["version"])')"
-if [[ -z "$NIM_VER" || "$NIM_VER" != "$JSON_VER" ]]; then
-  echo "Version mismatch: src/knit/env.nim=$NIM_VER vs nimi.json=$JSON_VER" >&2
+ISS_VER="$(sed -n 's/^#define MyAppVersion "\([^"]*\)".*/\1/p' installer/knit.iss)"
+RC_VER="$(sed -n 's/.*VALUE "ProductVersion",.*"\([^"]*\)".*/\1/p' resources/knit.rc)"
+if [[ -z "$NIM_VER" || "$NIM_VER" != "$JSON_VER" || "$NIM_VER" != "$ISS_VER" || "$NIM_VER" != "$RC_VER" ]]; then
+  echo "Version mismatch: env.nim=$NIM_VER nimi.json=$JSON_VER knit.iss=$ISS_VER knit.rc=$RC_VER" >&2
   exit 1
 fi
 

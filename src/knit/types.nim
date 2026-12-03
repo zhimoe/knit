@@ -1,7 +1,19 @@
 ## Wire types shared by the host services. Field names are camelCase on the wire
 ## (see docs/06-data-model.md); the TypeScript side mirrors these exactly.
 
-import std/[bitops, json, strutils]
+import std/[bitops, json, os, strutils]
+
+when defined(windows):
+  proc winMultiByteToWideChar(codePage: uint32, dwFlags: uint32,
+                              lpMultiByteStr: cstring, cbMultiByte: int32,
+                              lpWideCharStr: ptr uint16, cchWideChar: int32): int32
+    {.stdcall, dynlib: "kernel32.dll", importc: "MultiByteToWideChar".}
+
+  proc winWideCharToMultiByte(codePage: uint32, dwFlags: uint32,
+                              lpWideCharStr: ptr uint16, cchWideChar: int32,
+                              lpMultiByteStr: cstring, cbMultiByte: int32,
+                              lpDefaultChar: cstring, lpUsedDefaultChar: ptr int32): int32
+    {.stdcall, dynlib: "kernel32.dll", importc: "WideCharToMultiByte".}
 
 type
   Dirty* = object
@@ -23,6 +35,8 @@ type
     lastCommitAt*: int64   ## epoch ms, 0 = unknown
     lang*: string
     error*: string
+    worktreeOf*: string    ## parent main repo path when this entry is a linked worktree
+    handId*: string        ## Knit hand id when managed under `.knit/hands/`
 
   Commit* = object
     hash*: string
@@ -176,6 +190,73 @@ proc sanitizeUtf8*(s: string): string =
       result.add "\xEF\xBF\xBD"
       inc i
 
+proc isValidUtf8*(s: string): bool =
+  ## Fast zero-allocation UTF-8 validator matching `sanitizeUtf8`.
+  var i = 0
+  while i < s.len:
+    let b = ord(s[i])
+    if b < 0x80:
+      inc i
+      continue
+    var need = 0
+    var code = 0
+    var minimum = 0
+    if (b and 0xE0) == 0xC0:
+      need = 1; code = b and 0x1F; minimum = 0x80
+    elif (b and 0xF0) == 0xE0:
+      need = 2; code = b and 0x0F; minimum = 0x800
+    elif (b and 0xF8) == 0xF0:
+      need = 3; code = b and 0x07; minimum = 0x10000
+    else:
+      return false
+    if i + need >= s.len:
+      return false
+    for k in 1 .. need:
+      let c = ord(s[i + k])
+      if (c and 0xC0) != 0x80:
+        return false
+      code = (code shl 6) or (c and 0x3F)
+    if code < minimum or code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF):
+      return false
+    i += need + 1
+  true
+
+when defined(windows):
+  proc transcodeCodePageToUtf8(s: string, codePage: uint32, strict: bool): string =
+    if s.len == 0:
+      return ""
+    let flags = if strict: 0x00000008'u32 else: 0'u32 # MB_ERR_INVALID_CHARS
+    let srcPtr = cast[cstring](unsafeAddr s[0])
+    let srcLen = int32(s.len)
+    let wLen = winMultiByteToWideChar(codePage, flags, srcPtr, srcLen, nil, 0)
+    if wLen <= 0:
+      return ""
+    var wide = newSeq[uint16](wLen)
+    let convertedW = winMultiByteToWideChar(codePage, flags, srcPtr, srcLen, addr wide[0], wLen)
+    if convertedW <= 0:
+      return ""
+    let uLen = winWideCharToMultiByte(65001'u32, 0'u32, addr wide[0], convertedW, nil, 0, nil, nil)
+    if uLen <= 0:
+      return ""
+    result = newString(uLen)
+    let convertedU = winWideCharToMultiByte(65001'u32, 0'u32, addr wide[0], convertedW,
+                                            cast[cstring](addr result[0]), uLen, nil, nil)
+    if convertedU <= 0:
+      return ""
+
+proc decodeProcessOutput*(s: string): string =
+  ## Decode child-process output to valid UTF-8. Already-valid UTF-8 passes
+  ## through untouched; on Windows, legacy OEM/ANSI codepage output (e.g. GBK /
+  ## CP936 from `cmd.exe`) is transcoded to UTF-8 before sanitizing.
+  if s.len == 0 or isValidUtf8(s):
+    return s
+  when defined(windows):
+    for (cp, strict) in [(1'u32, true), (0'u32, true), (1'u32, false), (0'u32, false)]:
+      let decoded = transcodeCodePageToUtf8(s, cp, strict)
+      if decoded.len > 0:
+        return sanitizeUtf8(decoded)
+  sanitizeUtf8(s)
+
 proc sha1Hex*(data: string): string =
   ## Pure-Nim FIPS 180-4 SHA-1 digest (40 lowercase hex chars), avoiding the
   ## deprecated `std/sha1` module while preserving exact `repoId` compatibility.
@@ -249,12 +330,94 @@ proc repoId*(path: string): string =
   sha1Hex(key)[0 ..< 12]
 
 proc langOf*(name: string): string =
-  case name
-  of "nim", "nimi": "Nim"
-  of "knit", "pi", "waku", "fx": "TS"
-  of "mygo", "mygo-work", "nsgo", "magpie": "Go"
-  of "nsh", "envman", "tau": "Rust"
-  else: "—"
+  ## Fallback language label when only a repository name is available.
+  discard name
+  "—"
+
+proc detectRepoLang*(repoPath: string): string =
+  ## Detect a repository's primary language from top-level project markers
+  ## (pure filesystem checks, zero git subprocess overhead).
+  if repoPath.len == 0 or not dirExists(repoPath):
+    return "—"
+  if fileExists(repoPath / "Cargo.toml"): return "Rust"
+  if fileExists(repoPath / "go.mod"): return "Go"
+  if fileExists(repoPath / "config.nims") or fileExists(repoPath / "nim.cfg"): return "Nim"
+  if fileExists(repoPath / "tsconfig.json") or fileExists(repoPath / "deno.json") or
+      fileExists(repoPath / "deno.jsonc"): return "TS"
+  if fileExists(repoPath / "pyproject.toml") or fileExists(repoPath / "setup.py") or
+      fileExists(repoPath / "requirements.txt") or fileExists(repoPath / "Pipfile"): return "Python"
+  if fileExists(repoPath / "Package.swift"): return "Swift"
+  if fileExists(repoPath / "pubspec.yaml"): return "Dart"
+  if fileExists(repoPath / "build.zig"): return "Zig"
+  if fileExists(repoPath / "build.gradle.kts"): return "Kotlin"
+  if fileExists(repoPath / "pom.xml") or fileExists(repoPath / "build.gradle"): return "Java"
+  if fileExists(repoPath / "Gemfile"): return "Ruby"
+  if fileExists(repoPath / "composer.json"): return "PHP"
+  if fileExists(repoPath / "CMakeLists.txt") or fileExists(repoPath / "meson.build"): return "C++"
+
+  var hasPackageJson = fileExists(repoPath / "package.json")
+  var extFallback = ""
+  try:
+    for kind, entry in walkDir(repoPath, relative = false, checkDir = false):
+      let base = entry.lastPathPart.toLowerAscii()
+      if kind == pcFile:
+        if base.endsWith(".nimble"): return "Nim"
+        if base.endsWith(".csproj") or base.endsWith(".sln") or base.endsWith(".fsproj"): return "C#"
+        if extFallback.len == 0:
+          if base.endsWith(".ts") or base.endsWith(".tsx"): extFallback = "TS"
+          elif base.endsWith(".nim"): extFallback = "Nim"
+          elif base.endsWith(".go"): extFallback = "Go"
+          elif base.endsWith(".rs"): extFallback = "Rust"
+          elif base.endsWith(".py"): extFallback = "Python"
+          elif base.endsWith(".kt"): extFallback = "Kotlin"
+          elif base.endsWith(".java"): extFallback = "Java"
+          elif base.endsWith(".cpp") or base.endsWith(".cc") or base.endsWith(".hpp"): extFallback = "C++"
+          elif base.endsWith(".c"): extFallback = "C"
+          elif base.endsWith(".js") or base.endsWith(".mjs") or base.endsWith(".jsx"): extFallback = "JS"
+          elif base.endsWith(".sh") or base.endsWith(".ps1"): extFallback = "Shell"
+          elif base.endsWith(".md") or base.endsWith(".mdx"): extFallback = "MD"
+      elif kind == pcDir:
+        if base.endsWith(".xcodeproj") or base.endsWith(".xcworkspace"):
+          return "Swift"
+  except OSError:
+    discard
+
+  if hasPackageJson:
+    if fileExists(repoPath / "src" / "tsconfig.json") or fileExists(repoPath / "web" / "tsconfig.json"):
+      return "TS"
+    return "JS"
+  if extFallback.len > 0:
+    return extFallback
+  "—"
+
+proc detectWorktreeMeta*(repoPath: string): tuple[worktreeOf, handId: string] =
+  ## Inspect a linked worktree's `.git` file to find its main repository path
+  ## and optional Knit `handId` (pure filesystem check, zero git spawn).
+  let dotGit = repoPath / ".git"
+  if not fileExists(dotGit):
+    return ("", "")
+  try:
+    let text = readFile(dotGit).strip()
+    if not text.startsWith("gitdir:"):
+      return ("", "")
+    let rawTarget = text["gitdir:".len .. ^1].strip()
+    let resolved = if rawTarget.isAbsolute: rawTarget else: normalizedPath(repoPath / rawTarget)
+    let norm = normalizePath(resolved)
+    let marker = "/.git/worktrees/"
+    let idx = norm.find(marker)
+    if idx > 0:
+      result.worktreeOf = normalizePath(norm[0 ..< idx])
+    let handFile = resolved / "knit" / "hand.json"
+    if fileExists(handFile):
+      try:
+        let node = parseFile(handFile)
+        result.handId = node{"handId"}.getStr("")
+      except CatchableError:
+        discard
+    if result.handId.len == 0 and idx > 0 and "/.knit/hands/" in normalizePath(repoPath):
+      result.handId = norm[idx + marker.len .. ^1]
+  except CatchableError:
+    discard
 
 # --- JSON encoders ---------------------------------------------------------
 
@@ -278,6 +441,10 @@ proc toJson*(r: Repo): JsonNode =
   result["dirty"] = toJson(r.dirty)
   result["lastCommitAt"] = %r.lastCommitAt
   result["lang"] = %r.lang
+  if r.worktreeOf.len > 0:
+    result["worktreeOf"] = %r.worktreeOf
+  if r.handId.len > 0:
+    result["handId"] = %r.handId
   if r.error.len > 0:
     result["error"] = %*{"kind": "git", "message": r.error}
 

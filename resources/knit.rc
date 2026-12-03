@@ -1,0 +1,36 @@
+/* Windows PE resources for Knit (icon, manifest, version metadata).
+ * Uses raw numeric constants so both `zig rc` and MinGW `windres` compile it
+ * without external Win32 SDK include paths.
+ */
+
+1 ICON "knit.ico"
+1 24 "knit.manifest"
+
+1 VERSIONINFO
+FILEVERSION     0,6,0,0
+PRODUCTVERSION  0,6,0,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x00040004L
+FILETYPE        0x00000001L
+FILESUBTYPE     0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "zhimoe"
+      VALUE "FileDescription",  "Knit - Multi-Repo & Multi-Agent Git Workbench"
+      VALUE "FileVersion",      "0.6.0.0"
+      VALUE "InternalName",     "knit"
+      VALUE "LegalCopyright",   "Copyright (c) zhimoe"
+      VALUE "OriginalFilename", "knit.exe"
+      VALUE "ProductName",      "Knit"
+      VALUE "ProductVersion",   "0.6.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

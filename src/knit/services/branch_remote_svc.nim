@@ -119,6 +119,77 @@ proc branchMergeAbortWork(args: string, context: IpcCallContext): string =
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
+proc branchRenameWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0: return bad
+      let oldName = optStr(node, "oldName")
+      let newName = optStr(node, "newName")
+      let settings = loadSettings()
+      discard context.isCancelled
+      withWrite(path):
+        result = writeOk(renameBranch(path, oldName, newName, settings.protectedBranches))
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc branchDeleteRemoteWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0: return bad
+      let remoteRef = optStr(node, "remoteRef")
+      let settings = loadSettings()
+      discard context.isCancelled
+      withWrite(path):
+        result = writeOk(deleteRemoteBranch(path, remoteRef, settings.protectedBranches))
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc branchRebaseWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0: return bad
+      let onto = optStr(node, "onto")
+      discard context.isCancelled
+      var res: GitResult
+      withWrite(path):
+        res = rebaseOntoBranch(path, onto)
+      let conflicts = mergeConflicts(path)
+      let state = rebaseState(path)
+      if res.code != 0 and (conflicts.len > 0 or state.inProgress):
+        return okEnvelope(%*{"ok": true, "conflict": true, "conflicts": strArr(conflicts)})
+      result = writeOk(res, %*{"ok": true, "conflict": false, "output": res.output.strip()})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc branchOpActionWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0: return bad
+      let op = optStr(node, "op")
+      let action = optStr(node, "action")
+      discard context.isCancelled
+      var res: GitResult
+      withWrite(path):
+        res = repoOpAction(path, op, action)
+      let conflicts = mergeConflicts(path)
+      if res.code != 0 and conflicts.len > 0:
+        return okEnvelope(%*{"ok": true, "conflict": true, "conflicts": strArr(conflicts)})
+      result = writeOk(res, %*{"ok": true, "conflict": false})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
 proc branchPushWork(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
@@ -260,6 +331,18 @@ proc registerBranchRemoteServices*() =
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 120_000),
     backgroundMethod("mergeAbort", branchMergeAbortWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 120_000),
+    backgroundMethod("rename", branchRenameWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 60_000),
+    backgroundMethod("deleteRemote", branchDeleteRemoteWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 300_000),
+    backgroundMethod("rebase", branchRebaseWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 120_000),
+    backgroundMethod("opAction", branchOpActionWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 120_000),
   ])

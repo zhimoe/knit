@@ -68,10 +68,12 @@ proc commitWork(args: string, context: IpcCallContext): string =
       let message = optStr(node, "message")
       if message.strip().len == 0:
         return errEnvelope("internal", "提交信息不能为空")
+      let settings = loadSettings()
+      let noVerify = optBool(node, "noVerify") and settings.allowNoVerify
       discard context.isCancelled
       var res: GitResult
       withWrite(path):
-        res = commitStaged(path, message, optBool(node, "amend"))
+        res = commitStaged(path, message, optBool(node, "amend"), noVerify)
       if res.code != 0:
         return gitError("git", res)
       var pushError = ""

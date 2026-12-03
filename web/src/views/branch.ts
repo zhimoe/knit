@@ -14,10 +14,22 @@ export interface BranchModalOptions {
   busy: boolean;
   filter: string;
   editingRemote: string | null;
+  editingBranch?: string | null;
 }
 
 export function renderBranchModal(opts: BranchModalOptions): string {
-  const { repo, tab, refs, remotes, protectedBranches, defaultStart, busy, filter, editingRemote } = opts;
+  const {
+    repo,
+    tab,
+    refs,
+    remotes,
+    protectedBranches,
+    defaultStart,
+    busy,
+    filter,
+    editingRemote,
+    editingBranch = null,
+  } = opts;
   const current = repo.branch ?? '';
   const needle = filter.trim().toLowerCase();
 
@@ -43,33 +55,62 @@ export function renderBranchModal(opts: BranchModalOptions): string {
   const renderLocalRow = (ref: GitRef): string => {
     const isCurrent = ref.name === current;
     const isProtected = protectedBranches.includes(ref.name);
+    const isRenaming = editingBranch === ref.name;
     return `
       <div class="bm-row${isCurrent ? ' current' : ''}">
-        <div class="bm-info">
+        <div class="bm-info" style="flex:1;min-width:0">
           <div class="bm-name">
             ${icon('branch')} <span>${esc(ref.name)}</span>
             ${isCurrent ? '<span class="mbadge ok">当前</span>' : ''}
             ${isProtected ? '<span class="mbadge">受保护</span>' : ''}
           </div>
-          <div class="bm-sub">${esc(ref.target.slice(0, 7))}</div>
-        </div>
-        <div class="bm-acts">
           ${
-            isCurrent
-              ? ''
-              : `<button class="btn" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''}>切换</button>
-                 <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="合并 ${esc(
-                   ref.name,
-                 )} 到 ${esc(current || 'HEAD')}">合并到当前</button>
-                 <button class="btn danger" type="button" data-bm-delete="${esc(ref.name)}" ${
-                   busy || isProtected ? 'disabled' : ''
-                 } title="${isProtected ? '受保护分支不可删除' : '删除本地分支'}">${icon('trash')}</button>`
+            isRenaming
+              ? `<div class="bm-inputs" style="margin-top:6px">
+                  <input id="bmRenameInput" value="${esc(ref.name)}" spellcheck="false" autocomplete="off">
+                  <button class="btn primary" type="button" data-bm-rename-save="${esc(ref.name)}" ${busy ? 'disabled' : ''}>保存</button>
+                  <button class="btn" type="button" data-bm-rename-cancel="1">取消</button>
+                </div>`
+              : `<div class="bm-sub">${esc(ref.target.slice(0, 7))}</div>`
           }
         </div>
+        ${
+          isRenaming
+            ? ''
+            : `<div class="bm-acts">
+                ${
+                  isCurrent
+                    ? ''
+                    : `<button class="btn" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''}>切换</button>
+                       <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="合并 ${esc(
+                         ref.name,
+                       )} 到 ${esc(current || 'HEAD')}">合并</button>
+                       <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="将 ${esc(
+                         current || 'HEAD',
+                       )} 变基到 ${esc(ref.name)}（git rebase）">Rebase</button>`
+                }
+                ${
+                  isProtected
+                    ? ''
+                    : `<button class="btn" type="button" data-bm-rename="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="重命名本地分支">${icon('edit')}</button>`
+                }
+                ${
+                  isCurrent
+                    ? ''
+                    : `<button class="btn danger" type="button" data-bm-delete="${esc(ref.name)}" ${
+                        busy || isProtected ? 'disabled' : ''
+                      } title="${isProtected ? '受保护分支不可删除' : '删除本地分支'}">${icon('trash')}</button>`
+                }
+              </div>`
+        }
       </div>`;
   };
 
-  const renderRemoteRefRow = (ref: GitRef): string => `
+  const renderRemoteRefRow = (ref: GitRef): string => {
+    const slash = ref.name.indexOf('/');
+    const shortBranch = slash > 0 ? ref.name.slice(slash + 1) : ref.name;
+    const isProtected = protectedBranches.includes(shortBranch);
+    return `
     <div class="bm-row">
       <div class="bm-info">
         <div class="bm-name" style="color:var(--text-soft)">${icon('branch')} <span>${esc(ref.name)}</span></div>
@@ -77,9 +118,14 @@ export function renderBranchModal(opts: BranchModalOptions): string {
       </div>
       <div class="bm-acts">
         <button class="btn" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''}>检出跟踪</button>
-        <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''}>合并到当前</button>
+        <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''}>合并</button>
+        <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="将当前分支变基到 ${esc(ref.name)}">Rebase</button>
+        <button class="btn danger" type="button" data-bm-delete-remote="${esc(ref.name)}" ${
+          busy || isProtected ? 'disabled' : ''
+        } title="${isProtected ? '受保护远端分支不可删除' : '删除远端分支（git push --delete）'}">${icon('trash')}</button>
       </div>
     </div>`;
+  };
 
   const renderTagRow = (ref: GitRef): string => `
     <div class="bm-row">

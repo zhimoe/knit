@@ -2,7 +2,7 @@
 
 import { api } from '../api';
 import { basenameOf } from '../views/icons';
-import { currentCommit, selectedRepo, state } from '../state';
+import { currentCommit, selectedRepo, state, updateRepo } from '../state';
 import { applyTheme, closePopover, toast } from '../ui-feedback';
 import {
   askConfirm,
@@ -52,6 +52,7 @@ export async function saveSettingsFromModal(): Promise<void> {
     .split(/\s+/)
     .filter(Boolean);
   const confirmDangerous = Boolean((document.getElementById('setConfirmDangerous') as HTMLInputElement | null)?.checked);
+  const allowNoVerify = Boolean((document.getElementById('setAllowNoVerify') as HTMLInputElement | null)?.checked);
 
   state.modal = { kind: 'settings', saving: true };
   renderModal();
@@ -65,6 +66,7 @@ export async function saveSettingsFromModal(): Promise<void> {
       terminal: { shell: termShell, args: termArgs },
       protectedBranches,
       confirmDangerous,
+      allowNoVerify,
     });
     if (res.state) {
       state.host = res.state;
@@ -79,8 +81,10 @@ export async function saveSettingsFromModal(): Promise<void> {
         terminal: { shell: termShell, args: termArgs },
         protectedBranches,
         confirmDangerous,
+        allowNoVerify,
       };
     }
+    if (!allowNoVerify) state.noVerify = false;
     state.diffMode = diffMode;
     applyTheme(theme);
     closeModal();
@@ -277,6 +281,55 @@ export async function openWorktreeModal(): Promise<void> {
   }
 }
 
+export async function openWorktreeInKnit(wtPath: string): Promise<void> {
+  if (!wtPath) return;
+  try {
+    const res = await api.status([wtPath]);
+    const wtRepo = res.repos[0];
+    if (wtRepo) {
+      if (state.repos.some((r) => r.path === wtRepo.path)) {
+        updateRepo(wtRepo);
+      } else {
+        state.repos.push(wtRepo);
+      }
+      closeModal();
+      await selectRepo(wtRepo.path);
+      toast(`已切换到 worktree：${wtRepo.branch ?? wtRepo.name}`, 'success');
+    } else {
+      toast('无法读取该 worktree 状态', 'error');
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function removeWorktreeAndSync(wtPath: string): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !wtPath) return;
+  const hostRepoPath = repo.worktreeOf || repo.path;
+  const ok = await askConfirm('移除 Worktree', `确定移除 worktree：\n${wtPath}？`, true);
+  if (!ok) {
+    await openWorktreeModal();
+    return;
+  }
+  try {
+    await api.worktreeRemove(hostRepoPath, wtPath);
+    state.repos = state.repos.filter((r) => r.path !== wtPath);
+    toast('已移除 worktree', 'success');
+    if (state.selectedPath === wtPath) {
+      closeModal();
+      const fallback = state.repos.find((r) => r.path === hostRepoPath)?.path ?? state.repos[0]?.path ?? '';
+      if (fallback) await selectRepo(fallback);
+      render();
+      return;
+    }
+  } catch (error) {
+    report(error);
+  }
+  await openWorktreeModal();
+  render();
+}
+
 export async function createWorktreeFromForm(): Promise<void> {
   const repo = selectedRepo();
   if (!repo || !state.worktree) return;
@@ -294,9 +347,16 @@ export async function createWorktreeFromForm(): Promise<void> {
   renderModal();
   try {
     const res = await api.worktreeAdd(repo.path, branch, startPoint, dir);
-    toast(`已创建 worktree（${res.handId}）：${res.path}`, 'success');
+    const st = await api.status([res.path]).catch(() => null);
+    const createdRepo = st?.repos[0];
+    if (createdRepo) {
+      if (state.repos.some((r) => r.path === createdRepo.path)) updateRepo(createdRepo);
+      else state.repos.push(createdRepo);
+    }
+    toast(`已创建 worktree（${res.handId}）：可在侧栏或点击「在 Knit 中查看」切换`, 'success');
     const list = await api.worktreeList(repo.path);
     if (state.worktree) state.worktree = { items: list.worktrees, busy: false };
+    render();
     renderModal();
   } catch (error) {
     if (state.worktree) state.worktree.busy = false;

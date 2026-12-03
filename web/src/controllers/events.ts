@@ -55,6 +55,7 @@ import {
   openMerge,
   resetMergeEditorText,
   resolveBinaryMergeSide,
+  saveIdentityAndRetry,
   stageFilesBatch,
   stageHunkAt,
   stageSelectedLinesAt,
@@ -69,20 +70,25 @@ import {
   createBranchFromModal,
   createTagFromModal,
   deleteBranchTarget,
+  deleteRemoteBranchTarget,
   deleteTagTarget,
   enterCompareMode,
   mergeBranchTarget,
   pushTagTarget,
+  rebaseBranchTarget,
   removeRemoteTarget,
+  renameBranchTarget,
   runBranchFetch,
   runBranchPull,
   runBranchPush,
+  runRepoOpAction,
   saveRemoteUrl,
 } from './branch-remote';
 import {
   createWorktreeFromForm,
   openReflogModal,
-  openWorktreeModal,
+  openWorktreeInKnit,
+  removeWorktreeAndSync,
   resetFromReflog,
   runCloneFromModal,
   runInitFromModal,
@@ -251,6 +257,10 @@ export function bindEvents(): void {
         state.msg = state.commits[0].subject + (state.commits[0].body ? `\n\n${state.commits[0].body}` : '');
       }
       renderChangesArea();
+      return;
+    }
+    if (target.id === 'noVerify') {
+      state.noVerify = (target as HTMLInputElement).checked;
       return;
     }
     const check = target.closest<HTMLInputElement>('[data-check]');
@@ -531,6 +541,19 @@ export function bindEvents(): void {
       });
       return;
     }
+    if (target.closest('#saveIdentityBtn')) {
+      void saveIdentityAndRetry();
+      return;
+    }
+    const opActionBtn = target.closest<HTMLElement>('[data-opaction]');
+    if (opActionBtn?.dataset.opaction) {
+      const [op, action] = opActionBtn.dataset.opaction.split(':') as [
+        'merge' | 'cherry-pick' | 'revert',
+        'continue' | 'abort' | 'skip',
+      ];
+      if (op && action) void runRepoOpAction(op, action);
+      return;
+    }
     const bmCo = target.closest<HTMLElement>('[data-bm-checkout]');
     if (bmCo?.dataset.bmCheckout) {
       void checkoutBranchTarget(bmCo.dataset.bmCheckout);
@@ -541,9 +564,36 @@ export function bindEvents(): void {
       void mergeBranchTarget(bmMerge.dataset.bmMerge);
       return;
     }
+    const bmRebase = target.closest<HTMLElement>('[data-bm-rebase]');
+    if (bmRebase?.dataset.bmRebase) {
+      void rebaseBranchTarget(bmRebase.dataset.bmRebase);
+      return;
+    }
+    const bmRename = target.closest<HTMLElement>('[data-bm-rename]');
+    if (bmRename?.dataset.bmRename && state.branchModal) {
+      state.branchModal.editingBranch = bmRename.dataset.bmRename;
+      renderModal();
+      window.setTimeout(() => (document.getElementById('bmRenameInput') as HTMLInputElement | null)?.focus(), 0);
+      return;
+    }
+    const bmRenameSave = target.closest<HTMLElement>('[data-bm-rename-save]');
+    if (bmRenameSave?.dataset.bmRenameSave) {
+      void renameBranchTarget(bmRenameSave.dataset.bmRenameSave);
+      return;
+    }
+    if (target.closest('[data-bm-rename-cancel]') && state.branchModal) {
+      state.branchModal.editingBranch = null;
+      renderModal();
+      return;
+    }
     const bmDel = target.closest<HTMLElement>('[data-bm-delete]');
     if (bmDel?.dataset.bmDelete) {
       void deleteBranchTarget(bmDel.dataset.bmDelete);
+      return;
+    }
+    const bmDelRemote = target.closest<HTMLElement>('[data-bm-delete-remote]');
+    if (bmDelRemote?.dataset.bmDeleteRemote) {
+      void deleteRemoteBranchTarget(bmDelRemote.dataset.bmDeleteRemote);
       return;
     }
 
@@ -593,6 +643,11 @@ export function bindEvents(): void {
       }
       return;
     }
+    const wtView = target.closest<HTMLElement>('[data-wt-view]');
+    if (wtView?.dataset.wtView) {
+      void openWorktreeInKnit(wtView.dataset.wtView);
+      return;
+    }
     const wtOpen = target.closest<HTMLElement>('[data-wt-open]');
     if (wtOpen?.dataset.wtOpen) {
       void api.openFile(wtOpen.dataset.wtOpen, 0).catch(report);
@@ -600,23 +655,7 @@ export function bindEvents(): void {
     }
     const wtRemove = target.closest<HTMLElement>('[data-wt-remove]');
     if (wtRemove?.dataset.wtRemove) {
-      const wtPath = wtRemove.dataset.wtRemove;
-      const repo = selectedRepo();
-      if (repo) {
-        void askConfirm('移除 Worktree', `确定移除 worktree：\n${wtPath}？`, true).then(async (ok) => {
-          if (!ok) {
-            await openWorktreeModal();
-            return;
-          }
-          try {
-            await api.worktreeRemove(repo.path, wtPath);
-            toast('已移除 worktree', 'success');
-          } catch (error) {
-            report(error);
-          }
-          await openWorktreeModal();
-        });
-      }
+      void removeWorktreeAndSync(wtRemove.dataset.wtRemove);
       return;
     }
 
@@ -726,6 +765,13 @@ export function bindEvents(): void {
       if (state.host) void api.setExclusions(state.host.excludeGlobs, state.excluded).catch(report);
       renderSidebarOnly();
       if (state.modal?.kind === 'root') renderModal();
+      return;
+    }
+    const repoFilterBtn = target.closest<HTMLElement>('[data-repofilter]');
+    if (repoFilterBtn?.dataset.repofilter) {
+      const next = repoFilterBtn.dataset.repofilter as 'all' | 'dirty' | 'sync' | 'conflict';
+      state.repoFilter = next;
+      renderSidebarOnly();
       return;
     }
     if (target.closest('[data-toggle-excluded]')) {
@@ -994,9 +1040,25 @@ export function bindEvents(): void {
       const repo = selectedRepo();
       if (repo) {
         void api
-          .shelfApply(repo.path, shelfApply.dataset.shelfapply)
+          .shelfApply(repo.path, shelfApply.dataset.shelfapply, false)
           .then(async () => {
-            toast('已应用补丁到工作区', 'success');
+            toast('已应用到工作区', 'success');
+            await refreshAfterWrite(false);
+            await switchTab('changes');
+          })
+          .catch(report);
+      }
+      return;
+    }
+    const shelfPop = target.closest<HTMLElement>('[data-shelfpop]');
+    if (shelfPop?.dataset.shelfpop) {
+      const repo = selectedRepo();
+      if (repo) {
+        void api
+          .shelfApply(repo.path, shelfPop.dataset.shelfpop, true)
+          .then(async () => {
+            toast('已 Pop Stash 到工作区', 'success');
+            await loadShelf();
             await refreshAfterWrite(false);
             await switchTab('changes');
           })

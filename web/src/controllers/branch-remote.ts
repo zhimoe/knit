@@ -26,6 +26,57 @@ import {
 
 // --- daily branch & remote operations -------------------------------------
 
+export async function runFetchAllRepos(): Promise<void> {
+  if (state.fetchAllBusy) return;
+  const targets = state.repos.filter((repo) => !state.excluded.includes(repo.path));
+  if (!targets.length) {
+    toast('当前没有可 Fetch 的仓库');
+    return;
+  }
+  state.fetchAllBusy = true;
+  let done = 0;
+  let failed = 0;
+  state.busy = `Fetch 全部 0 / ${targets.length}…`;
+  render();
+  const queue = [...targets];
+  const concurrency = Math.min(4, queue.length);
+  try {
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (queue.length) {
+          const repo = queue.shift();
+          if (!repo) break;
+          try {
+            await api.branchFetch(repo.path);
+          } catch {
+            failed += 1;
+          } finally {
+            done += 1;
+            state.busy = `Fetch 全部 ${done} / ${targets.length}…`;
+            renderTopBarState();
+            const right = document.getElementById('viewbarRight');
+            if (right) right.innerHTML = `<span style="color:var(--accent-strong)">${state.busy}</span>`;
+          }
+        }
+      }),
+    );
+    await refreshStatus(targets.map((r) => r.path));
+    if (state.selectedPath) {
+      await loadLog();
+    }
+    toast(
+      failed > 0
+        ? `Fetch 全部完成：${targets.length - failed} 成功，${failed} 失败`
+        : `Fetch 全部完成（${targets.length} 个仓库）`,
+      failed > 0 ? 'info' : 'success',
+    );
+  } finally {
+    state.fetchAllBusy = false;
+    state.busy = null;
+    render();
+  }
+}
+
 export async function runBranchFetch(): Promise<void> {
   const repo = selectedRepo();
   if (!repo || state.remoteBusy) return;
@@ -117,7 +168,15 @@ export async function openBranchModal(tab: BranchModalTab = 'branches'): Promise
   const repo = selectedRepo();
   if (!repo) return;
   closePopover();
-  state.branchModal = { tab, refs: [], remotes: [], busy: true, filter: '', editingRemote: null };
+  state.branchModal = {
+    tab,
+    refs: [],
+    remotes: [],
+    busy: true,
+    filter: '',
+    editingRemote: null,
+    editingBranch: null,
+  };
   state.modal = { kind: 'branch' };
   renderModal();
   try {
@@ -132,6 +191,113 @@ export async function openBranchModal(tab: BranchModalTab = 'branches'): Promise
     renderModal();
   } catch (error) {
     closeModal();
+    report(error);
+  }
+}
+
+export async function renameBranchTarget(oldName: string): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || !state.branchModal) return;
+  const input = document.getElementById('bmRenameInput') as HTMLInputElement | null;
+  const newName = input?.value.trim() ?? '';
+  if (!newName) {
+    toast('新分支名不能为空', 'error');
+    input?.focus();
+    return;
+  }
+  state.branchModal.busy = true;
+  renderModal();
+  try {
+    await api.branchRename(repo.path, oldName, newName);
+    toast(`已将分支 ${oldName} 重命名为 ${newName}`, 'success');
+    const refs = await api.logRefs(repo.path);
+    if (state.branchModal) {
+      state.branchModal.refs = refs.refs;
+      state.branchModal.editingBranch = null;
+      state.branchModal.busy = false;
+    }
+    await refreshAfterWrite(true);
+    renderModal();
+  } catch (error) {
+    if (state.branchModal) state.branchModal.busy = false;
+    renderModal();
+    report(error);
+  }
+}
+
+export async function deleteRemoteBranchTarget(remoteRef: string): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const ok = await askConfirm(
+    '删除远端分支',
+    `确定从远端永久删除分支 ${remoteRef}（git push --delete）？`,
+    true,
+  );
+  if (!ok) {
+    await openBranchModal('branches');
+    return;
+  }
+  try {
+    await api.branchDeleteRemote(repo.path, remoteRef);
+    toast(`已删除远端分支 ${remoteRef}`, 'success');
+    await openBranchModal('branches');
+    await refreshAfterWrite(true);
+  } catch (error) {
+    report(error);
+    await openBranchModal('branches');
+  }
+}
+
+export async function rebaseBranchTarget(onto: string): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const ok = await askConfirm(
+    'Rebase 到分支',
+    `确定将当前分支 ${repo.branch ?? 'HEAD'} 变基（git rebase）到 ${onto}？（会自动记录回退书签）`,
+    false,
+  );
+  if (!ok) {
+    await openBranchModal('branches');
+    return;
+  }
+  try {
+    const res = await api.branchRebase(repo.path, onto);
+    if (res.conflict) {
+      toast('Rebase 遇到冲突，请解决后点击「继续」或「中止」', 'error');
+      closeModal();
+      await refreshAfterWrite(true);
+      await switchTab('changes');
+    } else {
+      toast(`已将当前分支 Rebase 到 ${onto}`, 'success');
+      closeModal();
+      await refreshAfterWrite(true);
+    }
+  } catch (error) {
+    report(error);
+    await openBranchModal('branches');
+  }
+}
+
+export async function runRepoOpAction(
+  op: 'merge' | 'cherry-pick' | 'revert',
+  action: 'continue' | 'abort' | 'skip',
+): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo) return;
+  const label = op === 'merge' ? '合并' : op === 'cherry-pick' ? 'Cherry-pick' : 'Revert';
+  if (action === 'abort') {
+    const ok = await askConfirm(`中止${label}`, `确定中止当前进行中的 ${label} 操作？`, true);
+    if (!ok) return;
+  }
+  try {
+    const res = await api.branchOpAction(repo.path, op, action);
+    if (res.conflict) {
+      toast(`${label} 仍有冲突待解决`, 'error');
+    } else {
+      toast(action === 'abort' ? `已中止${label}` : `${label} 已完成`, 'success');
+    }
+    await refreshAfterWrite(true);
+  } catch (error) {
     report(error);
   }
 }

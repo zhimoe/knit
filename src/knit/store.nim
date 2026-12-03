@@ -26,6 +26,7 @@ type
     terminalArgs*: seq[string]
     protectedBranches*: seq[string]
     confirmDangerous*: bool
+    allowNoVerify*: bool
 
   UiState* = object
     windowWidth*: int
@@ -60,12 +61,17 @@ proc ensureDataDir*(): string =
   createDir(result)
 
 proc defaultRoot*(): string =
+  ## Only pre-select `~/code` if it already exists; never fall back to the
+  ## entire home directory (on Windows that would scan & watch `AppData`,
+  ## `OneDrive`, `Documents`, etc.). Returning `""` lets the UI guide new users
+  ## to pick their workspace folder explicitly.
   let code = getHomeDir() / "code"
-  if dirExists(code): code else: getHomeDir()
+  if dirExists(code): code else: ""
 
 proc defaultSettings*(): Settings =
+  let root = defaultRoot()
   Settings(schemaVersion: 1,
-           root: normalizePath(defaultRoot()),
+           root: (if root.len > 0: normalizePath(root) else: ""),
            scanDepth: 4,
            excludeGlobs: DefaultExcludeGlobs,
            excludeRepos: @[],
@@ -78,7 +84,8 @@ proc defaultSettings*(): Settings =
            terminalShell: "",
            terminalArgs: @[],
            protectedBranches: @["main", "master"],
-           confirmDangerous: true)
+           confirmDangerous: true,
+           allowNoVerify: false)
 
 proc readJson(path: string): JsonNode =
   if not fileExists(path):
@@ -134,6 +141,8 @@ proc loadSettings*(): Settings =
     result.protectedBranches = protected
   if node.hasKey("confirmDangerous"):
     result.confirmDangerous = node["confirmDangerous"].getBool(true)
+  if node.hasKey("allowNoVerify"):
+    result.allowNoVerify = node["allowNoVerify"].getBool(false)
 
 proc toJson*(s: Settings): JsonNode =
   result = newJObject()
@@ -150,6 +159,7 @@ proc toJson*(s: Settings): JsonNode =
   result["terminal"] = %*{"shell": s.terminalShell, "args": strArr(s.terminalArgs)}
   result["protectedBranches"] = strArr(s.protectedBranches)
   result["confirmDangerous"] = %s.confirmDangerous
+  result["allowNoVerify"] = %s.allowNoVerify
 
 proc saveSettings*(s: Settings) =
   discard ensureDataDir()
@@ -191,6 +201,10 @@ proc repoFromJson(node: JsonNode): Repo =
   result.behind = if node.hasKey("behind") and node["behind"].kind == JInt: node["behind"].getInt(-1) else: -1
   result.lastCommitAt = node{"lastCommitAt"}.getBiggestInt(0).int64
   result.lang = node{"lang"}.getStr("—")
+  if node.hasKey("worktreeOf") and node["worktreeOf"].kind == JString:
+    result.worktreeOf = normalizePath(node["worktreeOf"].getStr(""))
+  if node.hasKey("handId") and node["handId"].kind == JString:
+    result.handId = node["handId"].getStr("")
   if node.hasKey("dirty") and node["dirty"].kind == JObject:
     result.dirty = Dirty(
       staged: node["dirty"]{"staged"}.getInt(0),

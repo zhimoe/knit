@@ -1,6 +1,6 @@
 import std/[unittest, json, os, strutils, algorithm, tables]
 
-import ../src/knit/[types, gitops, index, logger, store, services]
+import ../src/knit/[agent, env, types, gitops, index, logger, store, services]
 import ./fixtures
 import ./test_diff
 import ./test_merge
@@ -145,6 +145,162 @@ suite "settings":
     check "node_modules" in s.excludeGlobs
     check s.scanDepth == 4
     check s.schemaVersion == 1
+    # Must never default to scanning the entire user home directory.
+    check s.root != normalizePath(getHomeDir())
+
+  test "resolveTerminalCommand honors configured shell and args":
+    var s = defaultSettings()
+    s.terminalShell = "pwsh.exe"
+    s.terminalArgs = @["-NoLogo"]
+    let custom = resolveTerminalCommand(s)
+    check custom.command == "pwsh.exe"
+    check custom.args == @["-NoLogo"]
+    s.terminalShell = ""
+    s.terminalArgs = @[]
+    let fallback = resolveTerminalCommand(s)
+    check fallback.command.len > 0
+
+  test "decodeProcessOutput preserves valid UTF-8 and sanitizes invalid bytes":
+    check isValidUtf8("你好 knit 🚀")
+    check decodeProcessOutput("你好 knit 🚀") == "你好 knit 🚀"
+    let bad = "err:\xFF\xFEend"
+    check not isValidUtf8(bad)
+    let cleaned = decodeProcessOutput(bad)
+    check isValidUtf8(cleaned)
+    check cleaned.startsWith("err:")
+    check cleaned.endsWith("end")
+
+  test "detectGitBinary finds git and honors KNIT_GIT override":
+    let prev = getEnv(EnvKnitGit)
+    defer:
+      if prev.len > 0: putEnv(EnvKnitGit, prev)
+      else: delEnv(EnvKnitGit)
+    delEnv(EnvKnitGit)
+    check detectGitBinary().len > 0
+    putEnv(EnvKnitGit, "/nonexistent-knit-git-binary-12345")
+    check detectGitBinary().len == 0
+
+suite "P0 release polish (lang detection, stash pop, branch ops, identity)":
+  test "detectRepoLang detects languages from project marker files":
+    let root = getTempDir() / "knit-lang-detect-test"
+    removeDir(root)
+    createDir(root / "rs"); writeFile(root / "rs" / "Cargo.toml", "[package]\n")
+    createDir(root / "go"); writeFile(root / "go" / "go.mod", "module demo\n")
+    createDir(root / "ts"); writeFile(root / "ts" / "tsconfig.json", "{}\n")
+    createDir(root / "py"); writeFile(root / "py" / "pyproject.toml", "[project]\n")
+    createDir(root / "cs"); writeFile(root / "cs" / "App.csproj", "<Project/>\n")
+    createDir(root / "nim"); writeFile(root / "nim" / "app.nimble", "version = \"0.1\"\n")
+    createDir(root / "empty")
+    check detectRepoLang(root / "rs") == "Rust"
+    check detectRepoLang(root / "go") == "Go"
+    check detectRepoLang(root / "ts") == "TS"
+    check detectRepoLang(root / "py") == "Python"
+    check detectRepoLang(root / "cs") == "C#"
+    check detectRepoLang(root / "nim") == "Nim"
+    check detectRepoLang(root / "empty") == "—"
+    removeDir(root)
+
+  test "stashPush and stashPop round-trip tracked and untracked files":
+    let repo = makeRepo("p0-stash-pop")
+    discard writeAndCommit(repo, "a.txt", "base\n", "init")
+    writeFile(repo / "a.txt", "changed\n")
+    writeFile(repo / "new.txt", "untracked\n")
+    let pushed = stashPush(repo, "p0 test stash")
+    check pushed.code == 0
+    check not fileExists(repo / "new.txt")
+    check readFile(repo / "a.txt") == "base\n"
+    let popped = stashPop(repo, "stash@{0}")
+    check popped.code == 0
+    check fileExists(repo / "new.txt")
+    check readFile(repo / "a.txt") == "changed\n"
+    check stashList(repo).output.strip().len == 0
+
+  test "renameBranch, rebaseOntoBranch, deleteRemoteBranch guard, and git identity":
+    let repo = makeRepo("p0-branch-ops")
+    discard writeAndCommit(repo, "a.txt", "1\n", "init")
+    check createBranch(repo, "feat/old", "HEAD", checkout = true).code == 0
+    discard writeAndCommit(repo, "b.txt", "feat\n", "feat commit")
+    check renameBranch(repo, "feat/old", "feat/new").code == 0
+    check renameBranch(repo, "main", "main2").code != 0   # protected branch refused
+    check deleteRemoteBranch(repo, "origin/main").code != 0  # protected remote refused
+    check checkoutBranch(repo, "main").code == 0
+    discard writeAndCommit(repo, "c.txt", "main2\n", "main commit")
+    check checkoutBranch(repo, "feat/new").code == 0
+    check rebaseOntoBranch(repo, "main").code == 0
+    check activeRepoOp(repo) == ""
+
+    check setGitIdentity(repo, "Knit Tester", "tester@knit.local", globalScope = false).code == 0
+    let id = getGitIdentity(repo)
+    check id.name == "Knit Tester"
+    check id.email == "tester@knit.local"
+
+  test "activeRepoOp detects cherry-pick conflict and repoOpAction aborts cleanly":
+    let repo = makeRepo("p0-op-state")
+    discard writeAndCommit(repo, "f.txt", "line1\n", "base")
+    check createBranch(repo, "side", "HEAD", checkout = true).code == 0
+    let sideSha = writeAndCommit(repo, "f.txt", "side-change\n", "side")
+    check checkoutBranch(repo, "main").code == 0
+    discard writeAndCommit(repo, "f.txt", "main-change\n", "main")
+    let cp = cherryPick(repo, sideSha)
+    check cp.code != 0
+    check activeRepoOp(repo) == "cherry-pick"
+    check repoOpAction(repo, "cherry-pick", "abort").code == 0
+    check activeRepoOp(repo) == ""
+
+suite "P1 agent presets & worktree hand discovery":
+  test "default agent config includes claude, codex, gemini, pi with availability":
+    let dir = getTempDir() / "knit-agent-cfg-test"
+    removeDir(dir)
+    createDir(dir)
+    let prev = getEnv(EnvKnitDataDir)
+    defer:
+      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+      else: delEnv(EnvKnitDataDir)
+      removeDir(dir)
+    putEnv(EnvKnitDataDir, dir)
+    let cfg = configJson()
+    var ids: seq[string]
+    for a in cfg["agents"]:
+      ids.add a["id"].getStr("")
+      check a.hasKey("available")
+    check "codex" in ids
+    check "claude" in ids
+    check "gemini" in ids
+    check "pi" in ids
+    check detectAgentCommand("git").len > 0
+    check detectAgentCommand("nonexistent-knit-cli-99999").len == 0
+
+  test "scan discovers .knit/hands worktrees and detectWorktreeMeta resolves parent":
+    let ws = getTempDir() / "knit-hands-scan-test"
+    removeDir(ws)
+    createDir(ws)
+    defer: removeDir(ws)
+    let mainRepo = ws / "app"
+    createDir(mainRepo)
+    check runGit(mainRepo, ["init", "-q", "-b", "main"]).code == 0
+    check runGit(mainRepo, ["config", "user.name", "knit"]).code == 0
+    check runGit(mainRepo, ["config", "user.email", "knit@local"]).code == 0
+    discard writeAndCommit(mainRepo, "README.md", "hi\n", "init")
+
+    let handDir = ws / ".knit" / "hands" / "app-h123456"
+    createDir(handDir.parentDir)
+    check addWorktree(mainRepo, handDir, "hand/test", "HEAD").code == 0
+    let gd = gitDirOf(handDir)
+    createDir(gd / "knit")
+    writeFile(gd / "knit" / "hand.json", """{"handId":"h123456"}""")
+
+    let meta = detectWorktreeMeta(handDir)
+    check normalizePath(expandFilename(meta.worktreeOf)) == normalizePath(expandFilename(mainRepo))
+    check meta.handId == "h123456"
+
+    let scanned = scan(ws, @["node_modules"], depth = 4)
+    var foundHand = false
+    for r in scanned.repos:
+      if r.path == normalizePath(handDir):
+        foundHand = true
+        check r.worktreeOf == normalizePath(mainRepo)
+        check r.handId == "h123456"
+    check foundHand
 
 suite "logger redaction & rotation":
   test "redacts repo paths and tokens and rotates files":

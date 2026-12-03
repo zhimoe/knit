@@ -68,7 +68,15 @@ proc readSharedStr(p: ptr UncheckedArray[char], n: int): string =
 # --- process plumbing ------------------------------------------------------
 
 proc gitBin*(): string =
-  getEnv(EnvKnitGit, "git")
+  let explicit = getEnv(EnvKnitGit).strip()
+  if explicit.len > 0:
+    return explicit
+  if findExe("git").len > 0:
+    return "git"
+  let detected = detectGitBinary()
+  if detected.len > 0:
+    return detected
+  "git"
 
 proc buildEnv(extra: seq[(string, string)]): StringTableRef =
   buildSanitizedGitEnv(extra)
@@ -238,8 +246,9 @@ proc runGitOnce(cwd: string, args: openArray[string], stdin = "",
                            options = procOpts)
   except OSError as e:
     let ms = (getMonoTime() - started).inMilliseconds
-    result = GitResult(code: -1, error: e.msg, ms: ms)
-    recordCommand(args, ms, false, e.msg)
+    let errMsg = decodeProcessOutput(e.msg)
+    result = GitResult(code: -1, error: errMsg, ms: ms)
+    recordCommand(args, ms, false, errMsg)
     return
 
   var outBuf = SharedBuf()
@@ -284,8 +293,8 @@ proc runGitOnce(cwd: string, args: openArray[string], stdin = "",
   let outText = takeShared(addr outBuf)
   let errText = takeShared(addr errBuf)
   result.code = code
-  result.output = sanitizeUtf8(outText)
-  result.error = sanitizeUtf8(errText & waitError)
+  result.output = decodeProcessOutput(outText)
+  result.error = decodeProcessOutput(errText & waitError)
   result.ms = elapsed
   let ok = code in okCodes
   recordCommand(args, elapsed, ok, if ok: "" else: result.error)

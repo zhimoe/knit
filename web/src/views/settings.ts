@@ -6,9 +6,10 @@ export interface SettingsModalOptions {
   host: HostState;
   theme: 'light' | 'dark';
   saving: boolean;
+  agentConfigPath?: string;
 }
 
-export function renderSettingsModal({ host, theme, saving }: SettingsModalOptions): string {
+export function renderSettingsModal({ host, theme, saving, agentConfigPath = '' }: SettingsModalOptions): string {
   const globsText = host.excludeGlobs.join(', ');
   const protectedText = host.protectedBranches.join(', ');
   const editorArgs = host.editor.args.join(' ');
@@ -89,6 +90,15 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
                   <input class="field-input" id="setTermArgs" value="${esc(termArgs)}" placeholder="例：-l" spellcheck="false">
                 </div>
               </div>
+              <div class="field-group">
+                <span class="field-label">Agent 与 Skills 配置（agents.json）</span>
+                <div class="field-row">
+                  <input class="field-input" value="${esc(agentConfigPath || 'agents.json')}" readonly spellcheck="false">
+                  <button class="btn" type="button" data-act="open-agents-config">${icon('edit')} 打开配置</button>
+                  <button class="btn" type="button" data-act="reload-agent-config">${icon('refresh')} 重新检测</button>
+                </div>
+                <div class="field-hint">可在 agents.json 中自定义 Claude / Codex / Gemini / Pi 或其他 CLI 与 Skills 路径。</div>
+              </div>
             </div>
 
             <div class="settings-section">
@@ -101,6 +111,11 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
                 <input type="checkbox" id="setConfirmDangerous" ${host.confirmDangerous ? 'checked' : ''}>
                 <span class="check-box">${icon('check')}</span>
                 <span>危险操作前二次确认（Reset --hard / Force Push / 丢弃更改）</span>
+              </label>
+              <label class="check-wrap" style="margin-top:6px">
+                <input type="checkbox" id="setAllowNoVerify" ${host.allowNoVerify ? 'checked' : ''}>
+                <span class="check-box">${icon('check')}</span>
+                <span>允许在提交框勾选跳过 hooks（--no-verify）</span>
               </label>
             </div>
           </div>

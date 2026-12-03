@@ -2,7 +2,7 @@ import type { Commit, CompareSelection, DiffFile, FileEntry, ImagePreview, Repo 
 import { absTime, avatarChip, icon } from './icons';
 import { renderRefPills } from './log';
 import { renderDiffBlock } from './diff';
-import { commitDate, esc, statusClass } from './util';
+import { commitDate, esc, MOD_KEY, statusClass } from './util';
 
 export interface PathTreeNode<T extends { path: string }> {
   name: string;
@@ -120,7 +120,7 @@ export function renderDetails(opts: DetailsOptions): string {
       <div class="empty-details">
         <span class="empty-icon">${icon('branch')}</span>
         <strong>选择一个提交</strong>
-        <span>提交信息、变更文件和并排 diff 会显示在这里。按 ↑↓ 可以在提交间移动，按住 ⌘ 点击可对比两个提交。</span>
+        <span>提交信息、变更文件和并排 diff 会显示在这里。按 ↑↓ 可以在提交间移动，按住 ${MOD_KEY} 点击可对比两个提交。</span>
       </div>`;
   }
 

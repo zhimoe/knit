@@ -19,16 +19,30 @@ bun run build
 bunx -p typescript tsc --noEmit
 Pop-Location
 
-Write-Host "[2/4] Compiling knit.exe (static libgit2, --mm:atomicArc --threads:on)..."
+Write-Host "[2/4] Compiling PE resources & knit.exe (static libgit2, --mm:atomicArc --threads:on)..."
 New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+$resPassArgs = @()
+if (Test-Path "resources\knit.rc") {
+  $windres = Get-Command windres -ErrorAction SilentlyContinue
+  if ($windres) {
+    $resObj = Join-Path $Root "dist\knit_res.o"
+    & $windres.Source -O coff "resources\knit.rc" -o $resObj
+    if ($LASTEXITCODE -ne 0) { throw "windres failed" }
+    $resPassArgs += "--passL:$resObj"
+  }
+}
 
 $nimArgs = @(
   "c",
   "-d:release",
   "-d:knitLibgit2Static",
+  "-d:knitEmbedWeb",
+  "-d:knitEmbedWebView2",
   "--app:gui",
   "--hints:off",
-  "--path:../nimi/src",
+  "--path:../nimi/src"
+) + $resPassArgs + @(
   "-o:dist/knit.exe",
   "src/main.nim"
 )

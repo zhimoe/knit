@@ -18,6 +18,7 @@ import type {
   ReflogEntry,
   RemoteInfo,
   Repo,
+  RepoOpState,
   ShelfItem,
   Tab,
   WorktreeInfo,
@@ -48,6 +49,7 @@ export interface BranchView {
   busy: boolean;
   filter: string;
   editingRemote: string | null;
+  editingBranch: string | null;
 }
 
 export interface ReflogView {
@@ -102,9 +104,13 @@ export type ActiveModal =
   | { kind: 'settings'; saving: boolean }
   | { kind: 'reflog' }
   | { kind: 'repo' }
+  | { kind: 'identity'; data: { name: string; email: string; push: boolean; saving: boolean } }
   | { kind: 'discard'; data: DiscardModalState }
   | { kind: 'confirm'; data: ConfirmState }
   | null;
+
+export type RepoFilter = 'all' | 'dirty' | 'sync' | 'conflict';
+export type RepoSort = 'name' | 'recent' | 'dirty';
 
 export interface AppState {
   host: HostState | null;
@@ -113,6 +119,9 @@ export interface AppState {
   excludedOpen: boolean;
   sidebarCollapsed: boolean;
   query: string;
+  repoFilter: RepoFilter;
+  repoSort: RepoSort;
+  fetchAllBusy: boolean;
   selectedPath: string;
   tab: Tab;
   fullDiff: boolean;
@@ -144,6 +153,7 @@ export interface AppState {
   expanded: Record<string, boolean>;
   renderAll: Record<string, boolean>;
   changes: FileEntry[];
+  opState: RepoOpState;
   selectedChangeKey: string;
   changeDiff: DiffFile | null;
   selectedDiffLines: Set<string>;
@@ -153,6 +163,7 @@ export interface AppState {
   imageSlider: number;
   msg: string;
   amend: boolean;
+  noVerify: boolean;
   draft: { text: string; ts: number } | null;
   busy: string | null;
   remoteBusy: 'fetch' | 'pull' | 'push' | null;
@@ -170,7 +181,7 @@ export interface AppState {
   modal: ActiveModal;
   popover: { key: string; anchor: HTMLElement; data?: string } | null;
   termOpen: boolean;
-  termTab: 'term' | 'pi' | 'codex';
+  termTab: string;
   mode: Mode;
   skills: Record<string, boolean>;
   config: AgentConfig | null;
@@ -221,6 +232,9 @@ export const state: AppState = {
   excludedOpen: false,
   sidebarCollapsed: lsGet('knit.sidebar.collapsed') === '1',
   query: '',
+  repoFilter: 'all',
+  repoSort: (lsGet('knit.repoSort') as RepoSort | null) ?? 'name',
+  fetchAllBusy: false,
   selectedPath: '',
   tab: 'log',
   fullDiff: false,
@@ -252,6 +266,7 @@ export const state: AppState = {
   expanded: {},
   renderAll: {},
   changes: [],
+  opState: '',
   selectedChangeKey: '',
   changeDiff: null,
   selectedDiffLines: new Set(),
@@ -261,6 +276,7 @@ export const state: AppState = {
   imageSlider: 50,
   msg: '',
   amend: false,
+  noVerify: false,
   draft: null,
   busy: null,
   remoteBusy: null,
@@ -387,6 +403,7 @@ export function currentLogFilter(commits: Commit[]): LogFilterState {
         ? `${state.rebaseState.msgNum}/${state.rebaseState.end}`
         : undefined,
     mergeConflictCount: conflictCount,
+    opState: state.opState,
     multiCount: state.selectedHashes.size,
   };
 }

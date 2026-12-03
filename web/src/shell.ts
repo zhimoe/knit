@@ -1,6 +1,8 @@
 // App shell markup — strictly aligned with knit-prototype/index.html.
 // Kept in TS so web/test/harness.html mounts the exact same DOM.
 
+import { shortcut } from './views/util';
+
 export const shellHtml = `
   <svg class="svg-sprite" aria-hidden="true" focusable="false">
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
@@ -60,10 +62,10 @@ export const shellHtml = `
         <span class="brand-name">Knit</span>
         <span class="brand-sub">Git 工作台</span>
       </div>
-      <button class="cmdbar" id="cmdSearch" type="button" data-action="open-commands" data-popover-trigger title="命令面板（⌘K）：Rebase / Reset / Force Push / Worktree">
+      <button class="cmdbar" id="cmdSearch" type="button" data-action="open-commands" data-popover-trigger title="命令面板（${shortcut('K')}）：Rebase / Reset / Force Push / Worktree">
         <svg class="ic"><use href="#i-command"></use></svg>
         <span class="cmdbar-text">命令面板…</span>
-        <kbd>⌘K</kbd>
+        <kbd>${shortcut('K')}</kbd>
       </button>
       <div class="top-right">
         <button class="top-chip" id="fetchBtn" type="button" data-action="branch-fetch" title="Fetch 全部远端（git fetch --all --prune）">
@@ -97,9 +99,14 @@ export const shellHtml = `
         <div class="sidebar-head">
           <div class="sidebar-head-top">
             <div class="eyebrow">工作区</div>
-            <button class="sidebar-add-btn" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库">
-              <svg class="ic"><use href="#i-plus"></use></svg><span>克隆/新建</span>
-            </button>
+            <div class="sidebar-head-actions">
+              <button class="sidebar-add-btn" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部已启用仓库（git fetch --all --prune）">
+                <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch 全部</span>
+              </button>
+              <button class="sidebar-add-btn" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库">
+                <svg class="ic"><use href="#i-plus"></use></svg><span>克隆/新建</span>
+              </button>
+            </div>
           </div>
           <button class="root-row" type="button" data-action="change-root" title="更换根目录与排除规则">
             <span class="root-icon"><svg class="ic"><use href="#i-folder"></use></svg></span>
@@ -111,7 +118,7 @@ export const shellHtml = `
           <div class="search-field" id="repoSearchField">
             <svg class="ic"><use href="#i-search"></use></svg>
             <input id="repoSearch" type="text" placeholder="搜索仓库" autocomplete="off" spellcheck="false" aria-label="搜索仓库">
-            <kbd>⌘P</kbd>
+            <kbd>${shortcut('P')}</kbd>
             <button class="field-clear" id="repoSearchClear" type="button" data-action="clear-repo-search" title="清除搜索" hidden>
               <svg class="ic"><use href="#i-x"></use></svg>
             </button>
@@ -137,20 +144,20 @@ export const shellHtml = `
           </button>
           <span class="tabbar-divider"></span>
           <div class="view-tabs" role="tablist" aria-label="主视图">
-            <button class="view-tab active" id="viewTabLog" type="button" data-view="log" role="tab" aria-selected="true" title="Log · 提交历史（⌘1）">
+            <button class="view-tab active" id="viewTabLog" type="button" data-view="log" role="tab" aria-selected="true" title="Log · 提交历史（${shortcut('1')}）">
               <svg class="ic"><use href="#i-history"></use></svg>
               <span>Log</span>
             </button>
-            <button class="view-tab" id="viewTabChanges" type="button" data-view="changes" role="tab" aria-selected="false" title="Changes · 工作区更改（⌘2）">
+            <button class="view-tab" id="viewTabChanges" type="button" data-view="changes" role="tab" aria-selected="false" title="Changes · 工作区更改（${shortcut('2')}）">
               <svg class="ic"><use href="#i-file"></use></svg>
               <span>Changes</span>
               <span class="vt-badge" id="viewChangesCount">0</span>
             </button>
-            <button class="view-tab" id="viewTabConsole" type="button" data-view="console" role="tab" aria-selected="false" title="Console · Git 命令日志（⌘3）">
+            <button class="view-tab" id="viewTabConsole" type="button" data-view="console" role="tab" aria-selected="false" title="Console · Git 命令日志（${shortcut('3')}）">
               <svg class="ic"><use href="#i-terminal"></use></svg>
               <span>Console</span>
             </button>
-            <button class="view-tab" id="viewTabShelf" type="button" data-view="shelf" role="tab" aria-selected="false" title="Shelf · 补丁与暂存箱（⌘4）">
+            <button class="view-tab" id="viewTabShelf" type="button" data-view="shelf" role="tab" aria-selected="false" title="Shelf · 补丁与暂存箱（${shortcut('4')}）">
               <svg class="ic"><use href="#i-layers"></use></svg>
               <span>Shelf</span>
             </button>

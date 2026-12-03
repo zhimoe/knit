@@ -169,6 +169,33 @@ export async function confirmDiscard(): Promise<void> {
   }
 }
 
+const IDENTITY_ERROR_RE = /author identity unknown|please tell me who you are|empty ident name|unable to auto-detect email/i;
+
+export async function saveIdentityAndRetry(): Promise<void> {
+  const repo = selectedRepo();
+  if (!repo || state.modal?.kind !== 'identity') return;
+  const name = (document.getElementById('idNameInput') as HTMLInputElement | null)?.value.trim() ?? '';
+  const email = (document.getElementById('idEmailInput') as HTMLInputElement | null)?.value.trim() ?? '';
+  const globalScope = Boolean((document.getElementById('idGlobalCheck') as HTMLInputElement | null)?.checked);
+  if (!name || !email) {
+    toast('请填写用户名和邮箱', 'error');
+    return;
+  }
+  const push = state.modal.data.push;
+  state.modal = { kind: 'identity', data: { name, email, push, saving: true } };
+  renderModal();
+  try {
+    await api.setIdentity(repo.path, name, email, globalScope);
+    closeModal();
+    toast('Git 身份已保存，正在继续提交…', 'success');
+    await submitCommit(push);
+  } catch (error) {
+    state.modal = { kind: 'identity', data: { name, email, push, saving: false } };
+    renderModal();
+    report(error);
+  }
+}
+
 export async function submitCommit(push: boolean): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
@@ -192,20 +219,30 @@ export async function submitCommit(push: boolean): Promise<void> {
   state.busy = '提交中…';
   render();
   try {
-    const result = await api.commit(repo.path, state.msg, state.amend, push);
+    const noVerify = state.noVerify && Boolean(state.host?.allowNoVerify);
+    const result = await api.commit(repo.path, state.msg, state.amend, push, noVerify);
     clearDraft(repo.id);
     pushMessageHistory(state.msg.trim());
     state.draft = null;
     state.msg = '';
     state.amend = false;
+    state.noVerify = false;
     toast(
       result.pushError ? `已提交，但推送失败：${result.pushError}` : `已提交 ${result.hash.slice(0, 7)}`,
       result.pushError ? 'error' : 'success',
     );
     await refreshAfterWrite(true);
   } catch (error) {
-    report(error);
-    toast('提交失败，草稿已保留', 'error');
+    const msg = error instanceof Error ? error.message : String(error);
+    if (IDENTITY_ERROR_RE.test(msg)) {
+      const existing = await api.getIdentity(repo.path).catch(() => ({ name: '', email: '' }));
+      state.modal = { kind: 'identity', data: { name: existing.name, email: existing.email, push, saving: false } };
+      renderModal();
+      toast('请先配置 Git 用户名和邮箱', 'info');
+    } else {
+      report(error);
+      toast('提交失败，草稿已保留', 'error');
+    }
   } finally {
     state.busy = null;
     render();

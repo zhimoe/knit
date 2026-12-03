@@ -19,11 +19,11 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.6.0+
+      - name: Checkout nimi v0.6.8
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
-          ref: main
+          ref: v0.6.8
           path: nimi
 
       - name: Setup Bun
@@ -93,18 +93,26 @@ jobs:
             throw "repro.exe --smoke failed (exit=$($p.ExitCode), out=$out)"
           }
 
-      - name: Build Windows portable exe (MinGW gcc, zero-extraction VFS)
+      - name: Build Windows portable exe (MinGW gcc, zero-extraction VFS + PE resources)
         working-directory: knit
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/knit-win64-portable | Out-Null
+          $resObj = Join-Path $PWD "dist\knit_res.o"
+          windres -O coff resources/knit.rc -o $resObj
+          if ($LASTEXITCODE -ne 0) { throw "windres failed ($LASTEXITCODE)" }
           nim c -d:release -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
-            --passL:-Wl,--subsystem,windows --passL:-s `
+            --passL:-Wl,--subsystem,windows --passL:-s --passL:"$resObj" `
             --hints:off --path:../nimi/src `
             -o:dist/knit-win64-portable/knit.exe src/main.nim
           if ($LASTEXITCODE -ne 0) { throw "MinGW build failed ($LASTEXITCODE)" }
           Copy-Item -Force ..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll dist\knit-win64-portable\WebView2Loader.dll
+          Copy-Item -Force dist\knit-win64-portable\knit.exe dist\knit.exe
+          Copy-Item -Force dist\knit-win64-portable\WebView2Loader.dll dist\WebView2Loader.dll
           New-Item -ItemType File -Force -Path dist/knit-win64-portable/knit.portable | Out-Null
+          $ver = (Get-Item dist/knit-win64-portable/knit.exe).VersionInfo
+          Write-Host "PE ProductName=$($ver.ProductName) ProductVersion=$($ver.ProductVersion) FileDescription=$($ver.FileDescription)"
+          if (-not $ver.ProductVersion) { throw "PE VERSIONINFO missing from knit.exe" }
           Compress-Archive -Force -Path dist/knit-win64-portable -DestinationPath dist/knit-win64-portable.zip
           Get-Item dist/knit-win64-portable/knit.exe, dist/knit-win64-portable.zip | Select-Object Name, Length
 
@@ -159,21 +167,27 @@ jobs:
             throw "MinGW smoke failed (exit=$($p.ExitCode))"
           }
 
-      - name: Test Zig cc portable exe (--app:gui) on real Windows + WebView2
+      - name: Test Zig cc portable exe (--app:gui + PE resources) on real Windows + WebView2
         working-directory: knit
         shell: pwsh
         run: |
           $zigRun = Join-Path $env:TEMP "knit-smoke-run-zig"
           if (Test-Path $zigRun) { Remove-Item -Recurse -Force $zigRun }
           New-Item -ItemType Directory -Force -Path $zigRun | Out-Null
-          Set-Content "$zigRun\zig-cc.cmd" "@zig cc -target x86_64-windows-gnu %*"
+          $zigRes = Join-Path $zigRun "knit.res"
+          zig rc /fo $zigRes resources/knit.rc
+          if ($LASTEXITCODE -ne 0) { throw "zig rc failed ($LASTEXITCODE)" }
+          Set-Content "$zigRun\zig-cc.cmd" "@zig cc -target x86_64-windows-gnu -Wno-error=incompatible-pointer-types %*"
           nim c --os:windows --cpu:amd64 --cc:clang --app:gui `
             -d:release -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
-            --passC:-Os --passL:-Wl,--subsystem,windows --passL:-s `
+            --passC:-Os --passL:-Wl,--subsystem,windows --passL:-s --passL:"$zigRes" `
             --clang.exe:"$zigRun\zig-cc.cmd" --clang.linkerexe:"$zigRun\zig-cc.cmd" `
             --nimcache:"$zigRun\cache" --hints:off --path:../nimi/src `
             -o:"$zigRun\knit.exe" src/main.nim
           if ($LASTEXITCODE -ne 0) { throw "Zig build failed ($LASTEXITCODE)" }
+          $zigVer = (Get-Item "$zigRun\knit.exe").VersionInfo
+          Write-Host "Zig PE ProductName=$($zigVer.ProductName) ProductVersion=$($zigVer.ProductVersion)"
+          if (-not $zigVer.ProductVersion) { throw "PE VERSIONINFO missing from Zig knit.exe" }
           New-Item -ItemType File -Force -Path "$zigRun\knit.portable" | Out-Null
           $dataDir = Join-Path $zigRun "data"
           New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
@@ -199,10 +213,25 @@ jobs:
             throw "Zig smoke failed (exit=$($p.ExitCode))"
           }
 
-      - name: Upload Windows portable artifact
+      - name: Build Windows Inno Setup installer (knit-setup-x64.exe)
+        working-directory: knit
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $fallback = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $fallback) { $iscc = Get-Item $fallback }
+          }
+          if (-not $iscc) { throw "Inno Setup ISCC.exe not found on runner" }
+          & $iscc installer\knit.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed ($LASTEXITCODE)" }
+          Get-Item dist\installer\knit-setup-*.exe | Select-Object Name, Length
+
+      - name: Upload Windows portable & installer artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: knit-win64-portable
+          name: knit-win64-release
           path: |
             knit/dist/knit-win64-portable.zip
             knit/dist/knit-win64-portable/knit.exe
+            knit/dist/installer/knit-setup-*.exe

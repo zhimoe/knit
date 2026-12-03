@@ -1,4 +1,4 @@
-## knit — entry point (upgraded to Nimi v0.6.0).
+## knit — entry point (upgraded to Nimi v0.6.8).
 ##
 ##   nim c -r --path:../nimi/src src/main.nim
 ##   KNIT_DEV=1  …             # watch web/dist and reload the page
@@ -46,7 +46,13 @@ proc showFatalError(stage, detail: string) =
   hostEcho("knit FATAL [" & stage & "]: " & detail)
   when defined(windows):
     if not quitWhenReady and getEnv("CI") != "true":
-      let text = "Knit 启动或运行异常（" & stage & "）：\n\n" & detail &
+      let low = detail.toLowerAscii()
+      let webviewHint =
+        if "webview2" in low or "0x80070002" in low or "createcorewebview2" in low:
+          "\n\n可能缺少 Microsoft Edge WebView2 Runtime，请前往安装：\nhttps://developer.microsoft.com/microsoft-edge/webview2/"
+        else:
+          ""
+      let text = "Knit 启动或运行异常（" & stage & "）：\n\n" & detail & webviewHint &
                  (if logFile.len > 0: "\n\n日志已写入：\n" & logFile else: "")
       discard winMessageBoxW(nil, newWideCString(text),
                              newWideCString("Knit 启动失败"), 0x00000010'u32)
@@ -81,6 +87,7 @@ proc ready(self: Shell, repos: int, ms: int) =
 proc getState(self: Shell): string =
   logInfo("ipc", "Shell.getState")
   let settings = loadSettings()
+  let detectedGit = detectGitBinary()
   result = $ %*{
     "root": settings.root,
     "scanDepth": settings.scanDepth,
@@ -91,7 +98,10 @@ proc getState(self: Shell): string =
     "editor": {"command": settings.editorCommand, "args": settings.editorArgs},
     "terminal": {"shell": settings.terminalShell, "args": settings.terminalArgs},
     "protectedBranches": settings.protectedBranches,
-    "confirmDangerous": settings.confirmDangerous
+    "confirmDangerous": settings.confirmDangerous,
+    "allowNoVerify": settings.allowNoVerify,
+    "gitAvailable": detectedGit.len > 0,
+    "gitPath": detectedGit
   }
 
 proc restartWatch(root: string) =
@@ -102,7 +112,7 @@ proc restartWatch(root: string) =
   if root.len == 0 or not dirExists(root):
     return
   try:
-    # Nimi v0.6.0 `defaultWatchOptions` filters `.git/objects/`, `.git/logs/`,
+    # Nimi v0.6.8 `defaultWatchOptions` filters `.git/objects/`, `.git/logs/`,
     # `node_modules/`, `.venv/`, `target/`, `vendor/`, `dist/`, `build/`, etc.
     let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = [".git/knit/"])
     repoWatcher = watch(root, opts, proc(e: FileEvent) =
@@ -187,6 +197,8 @@ proc saveSettings(self: Shell, argsJson: string): string =
           settings.protectedBranches.add s
     if node.hasKey("confirmDangerous") and node["confirmDangerous"].kind == JBool:
       settings.confirmDangerous = node["confirmDangerous"].getBool(true)
+    if node.hasKey("allowNoVerify") and node["allowNoVerify"].kind == JBool:
+      settings.allowNoVerify = node["allowNoVerify"].getBool(false)
     store.saveSettings(settings)
     result = $ %*{"ok": true, "state": parseJson(self.getState())}
   except CatchableError as e:
@@ -201,8 +213,10 @@ proc revealPath(self: Shell, path: string): string =
     result = $ %*{"ok": false, "error": "路径不存在或无法打开资源管理器"}
 
 proc pickRoot(self: Shell): string =
+  let current = loadSettings().root
+  let startDir = if current.len > 0 and dirExists(current): current else: getHomeDir()
   let picked = dialog.open("选择根目录（knit 会扫描其下所有 git 仓库）",
-                           directory = true, defaultPath = loadSettings().root)
+                           directory = true, defaultPath = startDir)
   if picked.len > 0:
     result = normalizePath(picked[0])
   else:
@@ -243,7 +257,8 @@ when defined(windows) and defined(knitEmbedWebView2):
     else:
       staticRead("../../nimi/src/nimi/platform/windows/webview2/sdk/x64/WebView2Loader.dll")
 
-proc ensureWebView2Loader() =
+proc ensureWebView2Loader(): bool =
+  result = true
   when defined(windows) and defined(knitEmbedWebView2):
     let dst = getAppDir() / "WebView2Loader.dll"
     if not fileExists(dst):
@@ -251,6 +266,10 @@ proc ensureWebView2Loader() =
         writeFile(dst, EmbeddedWebView2Loader)
       except CatchableError as e:
         logWarn("boot", "cannot extract WebView2Loader.dll: " & e.msg)
+        showFatalError("WebView2Loader",
+          "无法在程序目录释放 WebView2Loader.dll（当前目录可能只读，或正从压缩包内直接运行）。\n\n" &
+          "请先将压缩包完整解压到可写文件夹后再运行 knit.exe。\n\n详细信息：" & e.msg)
+        return false
 
 proc locateDiskFrontendRoot(): string =
   let override = getEnv(EnvKnitWeb)
@@ -270,7 +289,7 @@ proc locateDiskFrontendRoot(): string =
 
 proc createFrontendServer(): FileServer =
   ## Prefer explicit `KNIT_WEB` / `KNIT_DEV=1` disk serving when requested;
-  ## otherwise use Nimi v0.6.0's zero-extraction `newMemoryFileServer` when
+  ## otherwise use Nimi v0.6.8's zero-extraction `newMemoryFileServer` when
   ## compiled with `-d:knitEmbedWeb`, and mount `/blobs` for chunked diffs.
   let override = getEnv(EnvKnitWeb)
   let devMode = getEnv(EnvKnitDev) == "1"
@@ -345,7 +364,9 @@ when isMainModule:
     app.whenReady(proc() =
       try:
         when defined(windows):
-          ensureWebView2Loader()
+          if not ensureWebView2Loader():
+            app.quit()
+            return
         let state = loadUiState()
         let settings = loadSettings()
         let files = createFrontendServer()

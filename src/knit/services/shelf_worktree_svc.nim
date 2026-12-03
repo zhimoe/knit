@@ -80,6 +80,26 @@ proc shelfSaveWork(args: string, context: IpcCallContext): string =
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
+proc shelfStashPushWork(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      var msg = optStr(node, "message").strip()
+      if msg.len == 0:
+        msg = "knit stash " & now().format("MM-dd HH:mm")
+      discard context.isCancelled
+      withWrite(path):
+        let res = stashPush(path, msg)
+        if res.code == 0 and "No local changes to save" in res.output:
+          return errEnvelope("git", "工作区没有可 Stash 的本地改动")
+        result = writeOk(res, %*{"message": msg})
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
 proc shelfApplyWork(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
@@ -89,17 +109,22 @@ proc shelfApplyWork(args: string, context: IpcCallContext): string =
       if bad.len > 0:
         return bad
       let id = optStr(node, "id")
+      let pop = optBool(node, "pop")
       discard context.isCancelled
       if id.startsWith("stash@{"):
         withWrite(path):
-          result = writeOk(stashApply(path, id))
+          result = writeOk(if pop: stashPop(path, id) else: stashApply(path, id))
       else:
         let dir = normalizedPath(shelfDir(path))
         let target = normalizedPath(id)
         if normalizedPath(target.parentDir()) != dir:
           return errEnvelope("internal", "拒绝应用 shelf 之外的 patch")
         withWrite(path):
-          result = writeOk(applyPatchFile(path, target))
+          let applied = applyPatchFile(path, target)
+          if applied.code == 0 and pop:
+            try: removeFile(target)
+            except CatchableError: discard
+          result = writeOk(applied)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -379,6 +404,9 @@ proc registerShelfWorktreeMiscServices*() =
     backgroundMethod("save", shelfSaveWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 30_000),
+    backgroundMethod("stashPush", shelfStashPushWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 120_000),
     backgroundMethod("apply", shelfApplyWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 120_000),

@@ -34,20 +34,74 @@ export function pushAgentLine(cls: AgentLine['cls'], text: string, applyCommit?:
 }
 
 
+export function preferredAgentId(): string {
+  const agents = state.config?.agents ?? [];
+  if (state.termTab !== 'term') {
+    const exact = agents.find((a) => a.id === state.termTab);
+    if (exact && exact.available !== false) return exact.id;
+  }
+  const def = agents.find((a) => a.id === state.config?.defaultAgent && a.available !== false);
+  if (def) return def.id;
+  const firstAvail = agents.find((a) => a.available !== false);
+  if (firstAvail) return firstAvail.id;
+  if (state.termTab !== 'term') return state.termTab;
+  return state.config?.defaultAgent || agents[0]?.id || 'codex';
+}
+
+export async function openAgentsConfig(): Promise<void> {
+  try {
+    if (!state.config?.configPath) {
+      state.config = await api.agentConfig();
+    }
+    const path = state.config?.configPath ?? '';
+    if (!path) {
+      toast('未找到 agents.json 路径', 'error');
+      return;
+    }
+    await api.openFile(path, 1).catch(async () => {
+      await api.revealPath(path);
+    });
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function reloadAgentConfig(): Promise<void> {
+  try {
+    state.config = await api.agentConfig();
+    const avail = state.config.agents.filter((a) => a.available !== false).length;
+    toast(`已刷新 Agent 配置（检测到 ${avail} / ${state.config.agents.length} 个可用 CLI）`, 'success');
+    renderTerminalOnly();
+  } catch (error) {
+    report(error);
+  }
+}
+
 export async function startAgentSession(
   opts: { mode?: Mode; oneShot?: 'commit'; rev?: string } = {},
 ): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
   if (opts.mode) state.mode = opts.mode;
-  if (state.termTab === 'term') state.termTab = 'pi';
+  const agentId = preferredAgentId();
+  if (state.termTab === 'term') state.termTab = agentId;
   state.termOpen = true;
   await stopAgent();
+
+  const targetAgent = state.config?.agents.find((a) => a.id === agentId);
+  if (targetAgent && targetAgent.available === false) {
+    pushAgentLine(
+      'err',
+      `未检测到命令 "${targetAgent.command}"，请安装对应 CLI 或编辑 ${state.config?.configPath ?? 'agents.json'}`,
+    );
+    toast(`未检测到 ${targetAgent.label || targetAgent.id}（${targetAgent.command}）`, 'error');
+    renderTerminalOnly();
+    return;
+  }
 
   const rev = opts.rev ?? currentCommit()?.hash ?? 'HEAD';
   const enabledSkills = Object.keys(state.skills).filter((key) => state.skills[key]);
   const sessionId = `ag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const agentId = state.termTab === 'codex' ? 'codex' : state.config?.defaultAgent ?? 'pi';
 
   state.agentSession = sessionId;
   state.agentRunning = true;

@@ -1,6 +1,6 @@
-import type { AgentConfig, Commit, Mode, Repo } from '../types';
+import type { AgentConfig, AgentSummary, Commit, Mode, Repo } from '../types';
 import { icon, shortPath } from './icons';
-import { esc } from './util';
+import { esc, TERM_MOD } from './util';
 
 export interface AgentLine {
   cls: '' | 'p' | 'ok' | 'dim' | 'warn' | 'ai' | 'err';
@@ -13,7 +13,7 @@ export interface TerminalDrawerState {
   repo: Repo | null;
   commit: Commit | null;
   changesCount: number;
-  termTab: 'term' | 'pi' | 'codex';
+  termTab: string;
   mode: Mode;
   skills: Record<string, boolean>;
   config: AgentConfig | null;
@@ -30,12 +30,32 @@ const MODE_LABELS: Record<Mode, string> = {
   review: '审查',
 };
 
-function renderTab(tab: 'term' | 'pi' | 'codex', activeTab: string): string {
-  const active = tab === activeTab;
-  const label = tab === 'term' ? '终端' : tab === 'pi' ? 'Pi' : 'Codex';
-  const glyph = tab === 'pi' ? '<span class="pi-glyph">π</span>' : icon(tab === 'term' ? 'terminal' : 'sparkles');
-  return `<button class="term-tab ${active ? 'active' : ''}" type="button" data-termtab="${tab}" title="${label}">
-    ${glyph}<span>${label}</span>
+const FALLBACK_AGENTS: AgentSummary[] = [
+  { id: 'codex', label: 'Codex', command: 'codex' },
+  { id: 'claude', label: 'Claude', command: 'claude' },
+  { id: 'gemini', label: 'Gemini', command: 'gemini' },
+  { id: 'pi', label: 'Pi', command: 'pi' },
+];
+
+function renderTermTab(activeTab: string): string {
+  const active = activeTab === 'term';
+  return `<button class="term-tab ${active ? 'active' : ''}" type="button" data-termtab="term" title="内置终端">
+    ${icon('terminal')}<span>终端</span>
+  </button>`;
+}
+
+function renderAgentTab(agent: AgentSummary, activeTab: string): string {
+  const active = agent.id === activeTab;
+  const unavailable = agent.available === false;
+  const label = agent.label || agent.id;
+  const glyph = agent.id === 'pi' ? '<span class="pi-glyph">π</span>' : icon('sparkles');
+  const title = unavailable
+    ? `${label}（未检测到命令 "${agent.command}"，点击查看配置路径）`
+    : `${label}（${agent.command}）`;
+  return `<button class="term-tab ${active ? 'active' : ''} ${unavailable ? 'unavailable' : ''}" type="button" data-termtab="${esc(
+    agent.id,
+  )}" title="${esc(title)}">
+    ${glyph}<span>${esc(label)}</span>${unavailable ? '<span class="term-tab-dot" aria-hidden="true"></span>' : ''}
   </button>`;
 }
 
@@ -70,15 +90,18 @@ function renderMessage(line: AgentLine): string {
 
 export function renderTerminalPanel(state: TerminalDrawerState): { className: string; html: string } {
   const { repo, commit, open, termTab, mode, skills, config, running, queuedPos, dirtyWarning, lines } = state;
+  const agents = config?.agents.length ? config.agents : FALLBACK_AGENTS;
   if (!repo) {
     return {
       className: 'terminal collapsed',
-      html: `<div class="term-head"><div class="term-tabs">${renderTab('term', termTab)}</div><span class="term-collapsed-hint">没有选中的仓库</span></div>`,
+      html: `<div class="term-head"><div class="term-tabs">${renderTermTab(termTab)}</div><span class="term-collapsed-hint">没有选中的仓库</span></div>`,
     };
   }
 
   const isAgent = termTab !== 'term';
-  const agentLabel = termTab === 'pi' ? 'Pi' : 'Codex';
+  const currentAgent = isAgent ? agents.find((a) => a.id === termTab) ?? agents[0] ?? null : null;
+  const agentLabel = currentAgent?.label || currentAgent?.id || termTab;
+  const agentUnavailable = Boolean(isAgent && currentAgent && currentAgent.available === false);
   const isWorktreeCtx = mode === 'commit';
   const ctxLabel = isWorktreeCtx
     ? `worktree · ${state.changesCount} files`
@@ -119,10 +142,19 @@ export function renderTerminalPanel(state: TerminalDrawerState): { className: st
          <button class="diff-tool-btn" type="button" data-act="agent-restore">恢复到打开前</button>`
       : '');
 
+  const unavailableNotice = agentUnavailable
+    ? `<div class="term-unavail-bar">
+        <span>未检测到命令 <code>${esc(currentAgent?.command ?? '')}</code>（请安装对应 CLI 或在 <code>agents.json</code> 中配置路径）</span>
+        <span class="spacer"></span>
+        <button class="diff-tool-btn" type="button" data-act="open-agents-config">${icon('edit')} 打开 agents.json</button>
+        <button class="diff-tool-btn" type="button" data-act="reload-agent-config">${icon('refresh')} 重新检测</button>
+      </div>`
+    : '';
+
   const banner = isAgent
     ? `
     <div class="agent-banner">
-      <span class="ab-agent">${icon('sparkles')}${agentLabel}</span>
+      <span class="ab-agent">${icon('sparkles')}${esc(agentLabel)}</span>
       <span class="ab-mode">${MODE_LABELS[mode]}模式</span>
       <span class="ab-skills-label">skills</span>
       ${
@@ -132,7 +164,7 @@ export function renderTerminalPanel(state: TerminalDrawerState): { className: st
       }
       ${statusChips}
       <span class="ab-context">${esc(ctxLabel)}</span>
-    </div>`
+    </div>${unavailableNotice}`
     : '';
 
   const placeholder =
@@ -140,13 +172,15 @@ export function renderTerminalPanel(state: TerminalDrawerState): { className: st
       ? running
         ? '输入命令回车执行…'
         : '输入命令回车自动启动终端…'
-      : mode === 'commit'
-        ? '提交模式：点击 Changes 页「✨ 生成」或输入补充要求回车'
-        : mode === 'read'
-          ? '读代码模式只读；点击模式切换为「审查」可交互对话'
-          : '输入问题回车发送给 agent…';
+      : agentUnavailable
+        ? `未检测到 ${currentAgent?.command ?? agentLabel}，请点击上方「打开 agents.json」配置路径`
+        : mode === 'commit'
+          ? '提交模式：点击 Changes 页「✨ 生成」或输入补充要求回车'
+          : mode === 'read'
+            ? '读代码模式只读；点击模式切换为「审查」可交互对话'
+            : '输入问题回车发送给 agent…';
 
-  const inputDisabled = isAgent && mode === 'read';
+  const inputDisabled = isAgent && (mode === 'read' || agentUnavailable);
 
   const body = open
     ? `
@@ -157,7 +191,11 @@ export function renderTerminalPanel(state: TerminalDrawerState): { className: st
           lines.length
             ? lines.map(renderMessage).join('')
             : `<div class="t-line t-out"><span class="t-prefix"></span><span>${
-                isAgent ? `${agentLabel} 已就绪 · 点击上方模式胶囊启动会话，或点提交详情里的「AI 分析」。` : '终端已就绪 · 输入命令回车执行。'
+                isAgent
+                  ? agentUnavailable
+                    ? `${esc(agentLabel)} 不可用 · 请先安装 "${esc(currentAgent?.command ?? '')}" 或在 agents.json 配置绝对路径。`
+                    : `${esc(agentLabel)} 已就绪 · 点击上方模式胶囊启动会话，或点提交详情里的「AI 分析」。`
+                  : '终端已就绪 · 输入命令回车执行。'
               }</span></div>`
         }
         ${
@@ -182,14 +220,13 @@ export function renderTerminalPanel(state: TerminalDrawerState): { className: st
   const html = `
     <div class="term-head">
       <div class="term-tabs">
-        ${renderTab('term', termTab)}
-        ${renderTab('codex', termTab)}
-        ${renderTab('pi', termTab)}
+        ${renderTermTab(termTab)}
+        ${agents.map((a) => renderAgentTab(a, termTab)).join('')}
       </div>
       <div class="term-actions">
         ${headerActions}
         <button class="term-icon-btn" type="button" id="termClear" title="清屏 / 重置当前会话">${icon('refresh')}</button>
-        <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="${open ? '收起终端（⌃J）' : '展开终端（⌃J）'}">
+        <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="${open ? `收起终端（${TERM_MOD}J）` : `展开终端（${TERM_MOD}J）`}">
           ${icon(open ? 'chevron-down' : 'chevron-up')}
         </button>
       </div>
