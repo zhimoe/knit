@@ -1,6 +1,6 @@
 ## Host → page real-time event channel (docs/03 §3.3).
 ##
-## Built on top of Nimi v0.2.0's GC-free `queuePageEvent` (`core/pageevents.nim`):
+## Built on top of Nimi v0.6.8's GC-free `queuePageEvent` (`core/pageevents.nim`):
 ## worker threads (`gitops`, `agent`) and UI-thread file watchers push events
 ## directly into Nimi's `SharedQueue`, which wakes the main loop and delivers
 ## to `window.nimi.on(name, fn)` without `window.eval` hacks or 150 ms polling.

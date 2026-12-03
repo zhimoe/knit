@@ -1,6 +1,6 @@
 # `src/knit` — Host Backend Module Boundaries
 
-This directory implements Knit's native host backend on top of **Nimi v0.6.0** (`--mm:atomicArc --threads:on`).
+This directory implements Knit's native host backend on top of **Nimi v0.6.8** (`--mm:atomicArc --threads:on`).
 UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every module here is safe to call from Nimi's `SharedQueue` background worker pool.
 
 ## Dependency DAG (Bottom → Top)
