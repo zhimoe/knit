@@ -120,6 +120,9 @@ export async function selectRepo(path: string): Promise<void> {
   state.worktree = null;
   state.blame = null;
   state.modal = null;
+  await stopAgent();
+  state.amend = false;
+  state.noVerify = false;
   state.agentLines = [];
   state.agentRunning = false;
   state.agentSession = null;
@@ -136,14 +139,15 @@ export async function selectRepo(path: string): Promise<void> {
     const draft = loadDraft(repo.id);
     state.draft = draft;
     state.msg = draft?.text ?? '';
-    await stopAgent();
   }
   render();
   await loadLog();
   if (token !== repoLoad.token) return;
   const firstFile = state.commitFiles[0];
   if (firstFile) await openCommitDiff(firstFile);
+  if (token !== repoLoad.token) return;
   await loadChanges();
+  if (token !== repoLoad.token) return;
   void refreshRebaseState();
   render();
 }

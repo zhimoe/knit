@@ -116,9 +116,8 @@ proc loadSettings*(): Settings =
     result.root = normalizePath(node["root"].getStr(result.root))
   if node.hasKey("scanDepth"):
     result.scanDepth = node["scanDepth"].getInt(4)
-  let globs = strList(node, "excludeGlobs")
-  if globs.len > 0:
-    result.excludeGlobs = globs
+  if node.hasKey("excludeGlobs") and node["excludeGlobs"].kind == JArray:
+    result.excludeGlobs = strList(node, "excludeGlobs")
   result.excludeRepos = strList(node, "excludeRepos")
   if node.hasKey("selectedRepoId"):
     result.selectedRepoId = node["selectedRepoId"].getStr("")
@@ -130,15 +129,14 @@ proc loadSettings*(): Settings =
     result.logLevel = node["logLevel"].getStr("info")
   if node.hasKey("editor") and node["editor"].kind == JObject:
     result.editorCommand = node["editor"]{"command"}.getStr("")
-    let args = strList(node["editor"], "args")
-    if args.len > 0:
-      result.editorArgs = args
+    if node["editor"].hasKey("args") and node["editor"]["args"].kind == JArray:
+      result.editorArgs = strList(node["editor"], "args")
   if node.hasKey("terminal") and node["terminal"].kind == JObject:
     result.terminalShell = node["terminal"]{"shell"}.getStr("")
-    result.terminalArgs = strList(node["terminal"], "args")
-  let protected = strList(node, "protectedBranches")
-  if protected.len > 0:
-    result.protectedBranches = protected
+    if node["terminal"].hasKey("args") and node["terminal"]["args"].kind == JArray:
+      result.terminalArgs = strList(node["terminal"], "args")
+  if node.hasKey("protectedBranches") and node["protectedBranches"].kind == JArray:
+    result.protectedBranches = strList(node, "protectedBranches")
   if node.hasKey("confirmDangerous"):
     result.confirmDangerous = node["confirmDangerous"].getBool(true)
   if node.hasKey("allowNoVerify"):
@@ -215,31 +213,31 @@ proc repoFromJson(node: JsonNode): Repo =
 proc loadIndexFull*(root: string): IndexCache =
   ## Load cached repos plus directory mtime tree for incremental scans (docs/06 §5).
   acquire(indexLock)
-  let node = readJson(dataDir() / "index.json")
-  if node == nil or node.kind != JObject:
+  try:
+    let node = readJson(dataDir() / "index.json")
+    if node == nil or node.kind != JObject:
+      return
+    let cachedRoot = normalizePath(node{"root"}.getStr(""))
+    if pathKey(cachedRoot) != pathKey(root):
+      return
+    result.root = cachedRoot
+    result.scanDepth = node{"scanDepth"}.getInt(4)
+    result.excludeGlobs = strList(node, "excludeGlobs")
+    if node.hasKey("dirMtimes") and node["dirMtimes"].kind == JObject:
+      for k, v in node["dirMtimes"].pairs:
+        result.dirMtimes[normalizePath(k)] = v.getBiggestInt(0).int64
+    if node.hasKey("dirSubdirs") and node["dirSubdirs"].kind == JObject:
+      for k, v in node["dirSubdirs"].pairs:
+        if v.kind == JArray:
+          var list: seq[string]
+          for item in v:
+            list.add normalizePath(item.getStr(""))
+          result.dirSubdirs[normalizePath(k)] = list
+    if node.hasKey("repos") and node["repos"].kind == JArray:
+      for item in node["repos"]:
+        result.repos.add repoFromJson(item)
+  finally:
     release(indexLock)
-    return
-  let cachedRoot = normalizePath(node{"root"}.getStr(""))
-  if cachedRoot != normalizePath(root):
-    release(indexLock)
-    return
-  result.root = cachedRoot
-  result.scanDepth = node{"scanDepth"}.getInt(4)
-  result.excludeGlobs = strList(node, "excludeGlobs")
-  if node.hasKey("dirMtimes") and node["dirMtimes"].kind == JObject:
-    for k, v in node["dirMtimes"].pairs:
-      result.dirMtimes[normalizePath(k)] = v.getBiggestInt(0).int64
-  if node.hasKey("dirSubdirs") and node["dirSubdirs"].kind == JObject:
-    for k, v in node["dirSubdirs"].pairs:
-      if v.kind == JArray:
-        var list: seq[string]
-        for item in v:
-          list.add normalizePath(item.getStr(""))
-        result.dirSubdirs[normalizePath(k)] = list
-  if node.hasKey("repos") and node["repos"].kind == JArray:
-    for item in node["repos"]:
-      result.repos.add repoFromJson(item)
-  release(indexLock)
 
 proc loadIndex*(root: string): seq[Repo] =
   ## Last painted sidebar, used before the first scan/status returns.
@@ -251,71 +249,78 @@ proc saveIndex*(root: string, repos: seq[Repo],
                 excludeGlobs: seq[string] = @[],
                 scanDepth = 4) =
   acquire(indexLock)
-  var items = newJArray()
-  for repo in repos:
-    items.add toJson(repo)
-  var mtimesNode = newJObject()
-  for k, v in dirMtimes.pairs:
-    mtimesNode[k] = %v
-  var subdirsNode = newJObject()
-  for k, list in dirSubdirs.pairs:
-    subdirsNode[k] = strArr(list)
-  let node = %*{
-    "schemaVersion": 1,
-    "scannedAt": getTime().toUnix * 1000,
-    "root": normalizePath(root),
-    "scanDepth": scanDepth,
-    "excludeGlobs": strArr(excludeGlobs),
-    "dirMtimes": mtimesNode,
-    "dirSubdirs": subdirsNode,
-    "repos": items
-  }
-  writeJsonAtomic(dataDir() / "index.json", node)
-  release(indexLock)
+  try:
+    var items = newJArray()
+    for repo in repos:
+      items.add toJson(repo)
+    var mtimesNode = newJObject()
+    for k, v in dirMtimes.pairs:
+      mtimesNode[k] = %v
+    var subdirsNode = newJObject()
+    for k, list in dirSubdirs.pairs:
+      subdirsNode[k] = strArr(list)
+    let node = %*{
+      "schemaVersion": 1,
+      "scannedAt": getTime().toUnix * 1000,
+      "root": normalizePath(root),
+      "scanDepth": scanDepth,
+      "excludeGlobs": strArr(excludeGlobs),
+      "dirMtimes": mtimesNode,
+      "dirSubdirs": subdirsNode,
+      "repos": items
+    }
+    writeJsonAtomic(dataDir() / "index.json", node)
+  finally:
+    release(indexLock)
 
 proc updateIndexRepos*(repos: seq[Repo]) =
   ## Merge fresh statuses into the cache; keeps cold starts honest.
   if repos.len == 0:
     return
   acquire(indexLock)
-  let path = dataDir() / "index.json"
-  var node = readJson(path)
-  if node == nil or node.kind != JObject:
-    node = %*{"schemaVersion": 1, "root": "", "repos": newJArray()}
-  if node{"root"}.getStr("").len == 0:
-    node["root"] = %loadSettings().root
-  if not node.hasKey("repos") or node["repos"].kind != JArray:
-    node["repos"] = newJArray()
-  var list = newJArray()
-  for item in node["repos"]:
-    let itemPath = normalizePath(item{"path"}.getStr(""))
-    var replaced = false
-    for repo in repos:
-      if repo.path == itemPath:
-        list.add toJson(repo)
-        replaced = true
-        break
-    if not replaced:
-      list.add item
-  for repo in repos:
-    var exists = false
+  try:
+    let path = dataDir() / "index.json"
+    var node = readJson(path)
+    if node == nil or node.kind != JObject:
+      node = %*{"schemaVersion": 1, "root": "", "repos": newJArray()}
+    if node{"root"}.getStr("").len == 0:
+      node["root"] = %loadSettings().root
+    if not node.hasKey("repos") or node["repos"].kind != JArray:
+      node["repos"] = newJArray()
+    var list = newJArray()
     for item in node["repos"]:
-      if normalizePath(item{"path"}.getStr("")) == repo.path:
-        exists = true
-        break
-    if not exists:
-      list.add toJson(repo)
-  node["repos"] = list
-  node["scannedAt"] = %(getTime().toUnix * 1000)
-  writeJsonAtomic(path, node)
-  release(indexLock)
+      let itemKey = pathKey(item{"path"}.getStr(""))
+      var replaced = false
+      for repo in repos:
+        if pathKey(repo.path) == itemKey:
+          list.add toJson(repo)
+          replaced = true
+          break
+      if not replaced:
+        list.add item
+    for repo in repos:
+      let repoKey = pathKey(repo.path)
+      var exists = false
+      for item in node["repos"]:
+        if pathKey(item{"path"}.getStr("")) == repoKey:
+          exists = true
+          break
+      if not exists:
+        list.add toJson(repo)
+    node["repos"] = list
+    node["scannedAt"] = %(getTime().toUnix * 1000)
+    writeJsonAtomic(path, node)
+  finally:
+    release(indexLock)
 
 proc clearIndex*() =
   acquire(indexLock)
-  let path = dataDir() / "index.json"
-  if fileExists(path):
-    try:
-      removeFile(path)
-    except CatchableError:
-      discard
-  release(indexLock)
+  try:
+    let path = dataDir() / "index.json"
+    if fileExists(path):
+      try:
+        removeFile(path)
+      except CatchableError:
+        discard
+  finally:
+    release(indexLock)

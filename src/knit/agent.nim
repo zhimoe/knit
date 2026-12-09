@@ -3,7 +3,7 @@
 ## Session transport: a session runs inside one background worker, reads stdout
 ## line by line, and pushes `agent:output` events via Nimi's lock-free
 ## `queuePageEvent` (`window.nimi.on`). `Agent.write`/`Agent.stop` reach the
-## same process through a small locked registry. (Nimi v0.6.8 also provides a
+## same process through a small locked registry. (Nimi v0.8.0 also provides a
 ## dedicated streaming IPC worker channel when bidirectional/ConPTY streaming
 ## is needed.)
 ##
@@ -124,28 +124,34 @@ proc readConfig*(): AgentsConfig =
     result.defaultAgent = node["defaultAgent"].getStr("pi")
   if node.hasKey("concurrency"):
     result.concurrency = node["concurrency"].getInt(2)
-  if node.hasKey("agents"):
+  if node.hasKey("agents") and node["agents"].kind == JArray:
     for a in node["agents"]:
+      if a.kind != JObject:
+        continue
       var entry = AgentEntry(
         id: a{"id"}.getStr(""), label: a{"label"}.getStr(""),
         command: a{"command"}.getStr(""), stdinFirstLine: "",
         cwd: a{"cwd"}.getStr("{repo}"))
-      if a.hasKey("promptArg"):
+      if a.hasKey("promptArg") and a["promptArg"].kind == JArray:
         for arg in a["promptArg"]:
           entry.promptArg.add arg.getStr("")
       if a.hasKey("stdinFirstLine") and a["stdinFirstLine"].kind == JString:
         entry.stdinFirstLine = a["stdinFirstLine"].getStr("")
-      if a.hasKey("env"):
+      if a.hasKey("env") and a["env"].kind == JObject:
         for key, value in a["env"].pairs:
           entry.env.add (key, value.getStr(""))
       if entry.id.len > 0:
         result.agents.add entry
-  if node.hasKey("skills"):
+  if node.hasKey("skills") and node["skills"].kind == JArray:
     for s in node["skills"]:
+      if s.kind != JObject:
+        continue
       result.skills.add SkillEntry(id: s{"id"}.getStr(""),
         label: s{"label"}.getStr(""), path: s{"path"}.getStr(""))
   if node.hasKey("modes") and node["modes"].kind == JObject:
     for mode, skills in node["modes"].pairs:
+      if skills.kind != JArray:
+        continue
       var list: seq[string]
       for s in skills:
         list.add s.getStr("")
@@ -453,8 +459,7 @@ proc restoreAfterReadOnly*(repoPath, snapshotSha: string,
       if p.len == 0 or p in preUntracked:
         continue
       let full = normalizedPath(repoPath / p)
-      let root = normalizedPath(repoPath)
-      if full.startsWith(root & $DirSep) and fileExists(full):
+      if isPathUnder(full, repoPath) and fileExists(full):
         try:
           removeFile(full)
         except CatchableError:
@@ -580,9 +585,26 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
   try:
     const procOpts = when defined(windows): {poUsePath, poStdErrToStdOut, poDaemon}
                      else: {poUsePath, poStdErrToStdOut}
-    process = startProcess(spawnCommand, args = args, workingDir = repoPath,
-                           env = sessionEnv(entry, repoPath),
-                           options = procOpts)
+    var execCmd = spawnCommand
+    var execArgs = args
+    var useEval = false
+    when defined(windows):
+      let lowCmd = execCmd.toLowerAscii()
+      if lowCmd.endsWith(".cmd") or lowCmd.endsWith(".bat"):
+        var parts = @["\"" & execCmd.replace("\"", "\"\"") & "\""]
+        for a in execArgs:
+          parts.add "\"" & a.replace("\"", "\"\"") & "\""
+        execCmd = getEnv("COMSPEC", "cmd.exe") & " /d /s /c \"" & parts.join(" ") & "\""
+        execArgs = @[]
+        useEval = true
+    if useEval:
+      process = startProcess(execCmd, workingDir = repoPath,
+                             env = sessionEnv(entry, repoPath),
+                             options = procOpts + {poEvalCommand})
+    else:
+      process = startProcess(execCmd, args = execArgs, workingDir = repoPath,
+                             env = sessionEnv(entry, repoPath),
+                             options = procOpts)
   except OSError as e:
     let errMsg = decodeProcessOutput(e.msg)
     emitEvent("agent:exit", %*{"sessionId": sessionId, "code": -1,
@@ -618,16 +640,19 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
 
   try:
     let output = process.outputStream
-    var line = ""
-    while output.readLine(line):
-      let clean = decodeProcessOutput(line.strip(leading = false, trailing = true, chars = {'\r'}))
+    var chunkBuf: array[4096, char]
+    while true:
+      let n = output.readData(addr chunkBuf[0], chunkBuf.len)
+      if n <= 0:
+        break
+      var raw = newString(n)
+      copyMem(addr raw[0], addr chunkBuf[0], n)
+      let clean = decodeProcessOutput(raw.replace("\r\n", "\n"))
       collected.add clean
-      collected.add '\n'
       if collected.len > 64_000:
-        collected.setLen(64_000)
+        collected = truncateUtf8(collected, 64_000)
       pending.add clean
-      pending.add '\n'
-      if epochTime() - lastFlush >= 0.1 or pending.len > 8192:
+      if epochTime() - lastFlush >= 0.08 or pending.len > 4096 or '\n' in pending:
         flush()
   except CatchableError:
     discard
@@ -638,14 +663,15 @@ proc startSession*(repoPath, sessionId, mode, rev: string,
     code = process.waitForExit()
   except CatchableError:
     discard
-  try:
-    process.close()
-  except CatchableError:
-    discard
 
   acquire(sessionLock)
   liveSessions.del(sessionId)
   release(sessionLock)
+
+  try:
+    process.close()
+  except CatchableError:
+    discard
 
   emitEvent("agent:exit", %*{"sessionId": sessionId, "code": code,
                              "output": collected,

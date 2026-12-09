@@ -75,10 +75,22 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
       for r in directRepos:
         res.repos.add r
       let subdirs = prevSubdirs[normDir]
-      res.dirSubdirs[normDir] = subdirs
+      var keptSubdirs: seq[string]
       for sub in subdirs:
-        scanInto(sub, depth - 1, globs, prevMtimes, prevSubdirs,
-                 prevReposByParent, useCache, res)
+        if isRepoDir(sub):
+          inc res.scanned
+          res.repos.add Repo(
+            id: repoId(sub),
+            name: sub.lastPathPart,
+            path: normalizePath(sub),
+            ahead: -1,
+            behind: -1,
+            lang: detectRepoLang(sub))
+        else:
+          keptSubdirs.add sub
+          scanInto(sub, depth - 1, globs, prevMtimes, prevSubdirs,
+                   prevReposByParent, useCache, res)
+      res.dirSubdirs[normDir] = keptSubdirs
       return
 
   inc res.scanned
@@ -122,8 +134,7 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
   if not dirExists(root):
     result.ms = 0
     return
-  let normRoot = normalizePath(root)
-  let cacheUsable = prev.root == normRoot and
+  let cacheUsable = pathKey(prev.root) == pathKey(root) and
                     prev.scanDepth == depth and
                     prev.excludeGlobs == excludeGlobs and
                     prev.dirMtimes.len > 0

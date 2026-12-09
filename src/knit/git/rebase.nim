@@ -100,6 +100,7 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
 
   var todoLines: seq[string]
   var msgFiles: seq[string]
+  var prevAct = ""
   for idx, item in todo:
     let act = if item.action in ["pick", "reword", "edit", "squash", "fixup", "drop"]:
                 item.action
@@ -108,10 +109,23 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
     if hash.len == 0:
       continue
     todoLines.add(act & " " & hash & " " & item.subject.replace('\n', ' '))
-    if act in ["reword", "squash"]:
+    if act == "reword":
       let msgPath = workDir / ("msg-" & $msgFiles.len & ".txt")
       writeFile(msgPath, item.message)
       msgFiles.add msgPath
+    elif act == "squash":
+      # Consecutive `squash` lines share a single Git editor invocation.
+      if prevAct == "squash" and msgFiles.len > 0:
+        if item.message.strip().len > 0:
+          let existing = readFile(msgFiles[^1]).strip()
+          let merged = if existing.len > 0: existing & "\n\n" & item.message.strip()
+                       else: item.message.strip()
+          writeFile(msgFiles[^1], merged)
+      else:
+        let msgPath = workDir / ("msg-" & $msgFiles.len & ".txt")
+        writeFile(msgPath, item.message)
+        msgFiles.add msgPath
+    prevAct = act
 
   let todoPath = workDir / "todo.txt"
   writeFile(todoPath, todoLines.join("\n") & "\n")
@@ -150,8 +164,16 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
   runGit(repoPath, args, timeoutMs = 120_000, extraEnv = env, retryLock = true)
 
 proc rebaseContinue*(repoPath: string): GitResult =
+  let gd = gitDirOf(repoPath)
+  let workDir = (if gd.len > 0: gd else: repoPath / ".git") / "knit" / "rebase"
+  let msgEditor = workDir / "msg-editor.sh"
+  let editorCmd =
+    if fileExists(msgEditor):
+      "sh '" & msgEditor.replace('\\', '/').replace("'", "'\\''") & "'"
+    else:
+      "true"
   runGit(repoPath, ["rebase", "--continue"], timeoutMs = 120_000,
-         extraEnv = @[("GIT_EDITOR", "true")], retryLock = true)
+         extraEnv = @[("GIT_EDITOR", editorCmd)], retryLock = true)
 
 proc rebaseAbort*(repoPath: string): GitResult =
   runGit(repoPath, ["rebase", "--abort"], timeoutMs = 120_000, retryLock = true)

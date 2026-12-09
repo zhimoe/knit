@@ -451,7 +451,7 @@ body.resizing-v .term-splitter.active { background: rgba(91, 140, 255, .5); }
 .bgutter .bdt { color: var(--muted-2); font-size: 8.5px; flex: none; }
 .bgutter .bcont { height: 100%; }
 .bno { width: 40px; flex: none; text-align: right; padding-right: 8px; color: #545b68; font-size: 9px; user-select: none; }
-.btx { flex: 1; padding-right: 10px; color: #c1c6d2; overflow: hidden; }
+.btx { flex: 1; padding-right: 10px; color: #c1c6d2; }
 .statpre { margin: 6px 10px 10px; padding: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 6px; font-family: var(--mono); font-size: 9.5px; color: var(--text-soft); white-space: pre-wrap; max-height: 240px; overflow: auto; }
 
 

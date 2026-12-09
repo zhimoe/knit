@@ -439,6 +439,9 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       if (hash) {
         const idx = visibleCommitList().findIndex((c) => c.hash === hash);
         if (idx >= 0) {
+          state.compare = null;
+          state.selectedHashes.clear();
+          state.imagePreview = null;
           state.commitIndex = idx;
           state.filesHash = '';
           await loadCommitFiles();
@@ -447,6 +450,15 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
           render();
         }
       }
+      return;
+    }
+    case 'amend-last-commit': {
+      state.amend = true;
+      if (!state.msg.trim() && state.commits[0]) {
+        state.msg = state.commits[0].subject + (state.commits[0].body ? `\n\n${state.commits[0].body}` : '');
+      }
+      renderChangesArea();
+      document.getElementById('msgBox')?.focus();
       return;
     }
     case 'open-terminal-at-commit': {
@@ -475,6 +487,14 @@ export async function runCommandAction(cmd: string): Promise<void> {
     await runFetchAllRepos();
     return;
   }
+  if (cmd === 'new-repo') {
+    openRepoModal('clone');
+    return;
+  }
+  if (cmd === 'settings') {
+    openSettingsModal();
+    return;
+  }
   if (!repo) return;
   if (cmd === 'branches') {
     await openBranchModal();
@@ -488,10 +508,6 @@ export async function runCommandAction(cmd: string): Promise<void> {
     await runBranchPull(true);
   } else if (cmd === 'reflog') {
     await openReflogModal();
-  } else if (cmd === 'new-repo') {
-    openRepoModal('clone');
-  } else if (cmd === 'settings') {
-    openSettingsModal();
   } else if (cmd === 'worktree') {
     await openWorktreeModal();
   } else if (cmd === 'rebase') {

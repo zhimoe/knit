@@ -150,14 +150,14 @@ proc parseLog*(raw: string): seq[Commit] =
       c.committedAt = 0
     c.body = f[6].strip()
     if c.body.len > 600:
-      c.body = c.body[0 ..< 600] & "…"
+      c.body = truncateUtf8(c.body, 600) & "…"
     if c.subject.len > 300:
-      c.subject = c.subject[0 ..< 300] & "…"
+      c.subject = truncateUtf8(c.subject, 300) & "…"
     result.add c
 
-proc refMap*(repoPath: string): seq[tuple[short, name: string]] =
+proc refMap*(repoPath: string): seq[tuple[hash, name: string]] =
   let res = runGit(repoPath, ["for-each-ref",
-    "--format=%(objectname:short)%1f%(refname)"])
+    "--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)%1f%(refname)"])
   if res.code != 0:
     return @[]
   for line in res.output.splitLines():
@@ -167,10 +167,10 @@ proc refMap*(repoPath: string): seq[tuple[short, name: string]] =
     if parts.len == 2:
       result.add (parts[0], parts[1])
 
-proc attachRefs*(commits: var seq[Commit], refs: seq[tuple[short, name: string]]) =
+proc attachRefs*(commits: var seq[Commit], refs: seq[tuple[hash, name: string]]) =
   for entry in refs:
     for commit in commits.mitems:
-      if commit.shortHash == entry.short:
+      if commit.hash == entry.hash or commit.hash.startsWith(entry.hash):
         var name = entry.name
         if name.startsWith("refs/heads/"):
           name = name["refs/heads/".len .. ^1]
@@ -356,11 +356,20 @@ proc parseNumStat*(raw: string): seq[tuple[path, oldPath: string, s: NumStat]] =
     parseNumStatPlain(raw)
 
 proc readUntrackedCount(repoPath, path: string): NumStat =
-  ## Untracked files have no diff; count lines unless it looks binary.
+  ## Untracked files have no diff; count lines unless it looks binary or oversized.
+  const MaxCountBytes = 2 * 1024 * 1024
   let full = repoPath / path
   if not fileExists(full):
     return NumStat(additions: 0, deletions: 0)
   try:
+    let sz = getFileSize(full)
+    if sz > MaxCountBytes:
+      let f = open(full, fmRead)
+      defer: f.close()
+      var head = newString(min(8192, sz.int))
+      let n = f.readChars(head)
+      head.setLen(n)
+      return NumStat(additions: 0, deletions: 0, binary: '\0' in head)
     let data = readFile(full)
     if data.len > 0 and '\0' in data:
       return NumStat(additions: 0, deletions: 0, binary: true)

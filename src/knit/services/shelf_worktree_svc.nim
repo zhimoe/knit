@@ -27,7 +27,7 @@ proc shelfListWork(args: string, context: IpcCallContext): string =
       let dir = shelfDir(path)
       if dirExists(dir):
         for kind, file in walkDir(dir):
-          if kind != pcFile or not file.endsWith(".patch"):
+          if kind != pcFile or not (file.endsWith(".patch") or file.endsWith(".diff")):
             continue
           var files = 0
           var text = ""
@@ -115,9 +115,10 @@ proc shelfApplyWork(args: string, context: IpcCallContext): string =
         withWrite(path):
           result = writeOk(if pop: stashPop(path, id) else: stashApply(path, id))
       else:
-        let dir = normalizedPath(shelfDir(path))
+        let dir = pathKey(shelfDir(path))
         let target = normalizedPath(id)
-        if normalizedPath(target.parentDir()) != dir:
+        if pathKey(target.parentDir()) != dir or
+            not (target.endsWith(".patch") or target.endsWith(".diff")):
           return errEnvelope("internal", "拒绝应用 shelf 之外的 patch")
         withWrite(path):
           let applied = applyPatchFile(path, target)
@@ -142,8 +143,13 @@ proc shelfDropWork(args: string, context: IpcCallContext): string =
         withWrite(path):
           result = writeOk(runGit(path, ["stash", "drop", id]))
       else:
+        let dir = pathKey(shelfDir(path))
+        let target = normalizedPath(id)
+        if pathKey(target.parentDir()) != dir or
+            not (target.endsWith(".patch") or target.endsWith(".diff")):
+          return errEnvelope("internal", "拒绝删除 shelf 之外的文件")
         try:
-          removeFile(id)
+          removeFile(target)
           result = okEnvelope(%*{"ok": true})
         except CatchableError as e:
           result = errEnvelope("internal", e.msg)
@@ -164,13 +170,13 @@ proc shelfImportWork(args: string, context: IpcCallContext): string =
       discard context.isCancelled
       let dir = shelfDir(path)
       createDir(dir)
-      var name = source.lastPathPart
-      if not (name.endsWith(".patch") or name.endsWith(".diff")):
-        name.add ".patch"
-      var target = dir / name
+      let (_, stem, rawExt) = splitFile(source.lastPathPart)
+      let ext = if rawExt in [".patch", ".diff"]: rawExt else: ".patch"
+      let baseName = if stem.len > 0: stem else: "imported"
+      var target = dir / (baseName & ext)
       var suffix = 1
       while fileExists(target):
-        target = dir / (name & "." & $suffix)
+        target = dir / (baseName & "-" & $suffix & ext)
         inc suffix
       copyFile(source, target)
       result = okEnvelope(%*{"file": target})

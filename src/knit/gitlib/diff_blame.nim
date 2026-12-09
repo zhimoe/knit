@@ -130,13 +130,23 @@ when defined(knitLibgit2):
         break
 
   proc diffOfUntrackedLib(repoPath, filePath: string): DiffFile =
+    const MaxUntrackedDiffBytes = 2 * 1024 * 1024
     result = DiffFile(size: -1, path: filePath, oldPath: filePath, status: "A")
     let full = repoPath / filePath
     if not fileExists(full):
       return
     try:
+      let sz = getFileSize(full)
+      result.size = sz
+      if sz > MaxUntrackedDiffBytes:
+        let f = open(full, fmRead)
+        defer: f.close()
+        var head = newString(min(8192, sz.int))
+        let n = f.readChars(head)
+        head.setLen(n)
+        result.binary = true
+        return
       let raw = readFile(full)
-      result.size = raw.len.int64
       if raw.len > 0 and '\0' in raw:
         result.binary = true
         return
@@ -275,7 +285,8 @@ when defined(knitLibgit2):
     let repo = opened.repo
     defer: git_repository_free(repo)
 
-    let textLines = readFileLinesAt(repo, repoPath, filePath, hash)
+    let textLines = readFileLinesAt(repo, repoPath, filePath,
+                                    if hash.len > 0: hash else: "HEAD")
     if textLines.len == 0:
       return @[]
     if minLine > textLines.len:
@@ -355,19 +366,28 @@ when defined(knitLibgit2):
     let repo = opened.repo
     defer: git_repository_free(repo)
 
-    # Main worktree entry
-    let mainWd = normalizePath(safeStr(git_repository_workdir(repo)))
+    # Main worktree entry — if `repoPath` is a linked worktree, resolve its main repo
+    let wtMeta = detectWorktreeMeta(repoPath)
+    let mainPath =
+      if wtMeta.worktreeOf.len > 0: wtMeta.worktreeOf
+      else:
+        let wd = normalizePath(safeStr(git_repository_workdir(repo)))
+        if wd.len > 0: wd else: normalizePath(repoPath)
     var mainBranch = ""
     var mainHead = ""
-    if git_repository_head_unborn(repo) != 1:
+    let mainOpened = if pathKey(mainPath) != pathKey(repoPath): openRepo(mainPath) else: opened
+    let mainRepo = if mainOpened.repo != nil: mainOpened.repo else: repo
+    if git_repository_head_unborn(mainRepo) != 1:
       var headRef: GitReference = nil
-      if git_repository_head(addr headRef, repo) == 0 and headRef != nil:
+      if git_repository_head(addr headRef, mainRepo) == 0 and headRef != nil:
         defer: git_reference_free(headRef)
         mainHead = oidHex(git_reference_target(headRef))
-        if git_repository_head_detached(repo) != 1:
+        if git_repository_head_detached(mainRepo) != 1:
           mainBranch = safeStr(git_reference_shorthand(headRef))
+    if mainOpened.repo != nil and mainOpened.repo != repo:
+      git_repository_free(mainOpened.repo)
     result.add WorktreeInfo(
-      path: if mainWd.len > 0: mainWd else: normalizePath(repoPath),
+      path: mainPath,
       branch: mainBranch,
       head: mainHead,
       locked: false,

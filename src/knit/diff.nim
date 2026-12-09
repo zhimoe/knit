@@ -6,7 +6,7 @@
 
 import std/[base64, json, os, osproc, streams, strutils]
 
-import ./[gitops, types]
+import ./[env, gitops, types]
 when defined(knitLibgit2):
   import ./gitlib
 
@@ -460,7 +460,7 @@ proc rawGitBlob(repoPath, spec: string): tuple[ok: bool, data: string, tooLarge:
   var p: Process
   try:
     p = startProcess(gitBin(), args = @["-C", repoPath, "cat-file", "-p", spec],
-                     options = procOpts)
+                     env = buildSanitizedGitEnv(), options = procOpts)
   except OSError:
     return (false, "", false)
   defer:
@@ -475,15 +475,17 @@ proc rawGitBlob(repoPath, spec: string): tuple[ok: bool, data: string, tooLarge:
       break
     if buf.len + n > MaxImagePreviewBytes + 1:
       tooLarge = true
-      continue
+      killProcessTree(p)
+      break
     let oldLen = buf.len
     buf.setLen(oldLen + n)
     copyMem(addr buf[oldLen], addr chunk[0], n)
+  if tooLarge:
+    discard try: waitForExit(p, 2_000) except CatchableError: -1
+    return (true, "", true)
   let code = try: waitForExit(p, 15_000) except CatchableError: -1
   if code != 0:
     return (false, "", false)
-  if tooLarge:
-    return (true, "", true)
   (true, buf, false)
 
 proc encodeImageDataUrl(mime, raw: string): tuple[url: string, size: int, tooLarge: bool] =

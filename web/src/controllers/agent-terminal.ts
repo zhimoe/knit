@@ -195,11 +195,24 @@ export function installHostEvents(): void {
   onEvent('repo:changed', (raw) => {
     const ev = raw as RepoChangedEvent;
     if (!ev?.path) return;
-    const prev = watchRefreshed.get(ev.path) ?? 0;
-    if (Date.now() - prev < 500) return;
-    watchRefreshed.set(ev.path, Date.now());
-    void refreshStatus([ev.path]);
-    if (ev.path === state.selectedPath) {
+    const normEv = ev.path.replace(/\\/g, '/').replace(/\/+$/, '');
+    const lowEv = normEv.toLowerCase();
+    // Map a file/dir watch event to the deepest matching repository in state.repos.
+    let matched: string | null = null;
+    for (const r of state.repos) {
+      const normRepo = r.path.replace(/\\/g, '/').replace(/\/+$/, '');
+      const lowRepo = normRepo.toLowerCase();
+      if (lowEv === lowRepo || lowEv.startsWith(`${lowRepo}/`)) {
+        if (!matched || normRepo.length > matched.length) matched = r.path;
+      }
+    }
+    if (!matched) return;
+    const prev = watchRefreshed.get(matched) ?? 0;
+    if (Date.now() - prev < 800) return;
+    watchRefreshed.set(matched, Date.now());
+    void refreshStatus([matched]);
+    if (matched === state.selectedPath) {
+      if (state.tab === 'changes' && state.selectedDiffLines.size > 0) return;
       void loadChanges().then(() => {
         if (state.tab === 'changes') renderChangesArea();
         else if (state.tab === 'log') {

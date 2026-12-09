@@ -18,19 +18,37 @@ const
 var logLock: Lock
 initLock(logLock)
 
+proc replacePathToken(text, needle, replacement: string): string =
+  if needle.len < 3:
+    return text
+  when defined(windows):
+    let lowNeedle = needle.toLowerAscii()
+    var i = 0
+    result = newStringOfCap(text.len)
+    while i < text.len:
+      if i + needle.len <= text.len and
+          text[i ..< i + needle.len].toLowerAscii() == lowNeedle:
+        result.add replacement
+        i += needle.len
+      else:
+        result.add text[i]
+        inc i
+  else:
+    text.replace(needle, replacement)
+
 proc redact*(message: string, sensitivePaths: openArray[string] = []): string =
   ## Replace known filesystem paths with stable `repoId` hashes and redact tokens.
   result = message.replace('\\', '/')
   for p in sensitivePaths:
     let norm = normalizePath(p)
     if norm.len >= 3:
-      result = result.replace(norm, "path#" & repoId(norm))
+      result = replacePathToken(result, norm, "path#" & repoId(norm))
   let home = normalizePath(getHomeDir())
   if home.len >= 3:
-    result = result.replace(home, "~")
+    result = replacePathToken(result, home, "~")
   result = nimilog.redactTokens(result)
   if result.len > 400:
-    result = result[0 ..< 400] & "…"
+    result = truncateUtf8(result, 400) & "…"
 
 proc logPath*(): string =
   dataDir() / "logs" / "knit.log"
@@ -96,8 +114,16 @@ proc logError*(scope, message: string, sensitivePaths: openArray[string] = []) =
 proc writeKnitCrashLog*(stage, detail: string): string =
   ## Write a redacted fatal crash dump to `<dataDir>/crash.log` first, falling
   ## back to `nimi/log.writeCrashLog`.
+  var sensitive: seq[string] = @[]
+  try:
+    let root = loadSettings().root
+    if root.len > 0:
+      sensitive.add root
+  except CatchableError:
+    discard
+  let cleanDetail = redact(detail, sensitive)
   let stamp = now().utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'")
-  let body = stamp & " [FATAL] " & stage & "\n" & nimilog.redactTokens(detail) & "\n\n"
+  let body = stamp & " [FATAL] " & stage & "\n" & cleanDetail & "\n\n"
   try:
     let primary = ensureDataDir() / "crash.log"
     createDir(primary.parentDir)
@@ -108,4 +134,4 @@ proc writeKnitCrashLog*(stage, detail: string): string =
       f.close()
     return primary
   except CatchableError:
-    return nimilog.writeCrashLog(stage, detail, "knit")
+    return nimilog.writeCrashLog(stage, cleanDetail, "knit")

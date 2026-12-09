@@ -1,4 +1,4 @@
-## knit — entry point (upgraded to Nimi v0.6.8).
+## knit — entry point (upgraded to Nimi v0.8.0).
 ##
 ##   nim c -r --path:../nimi/src src/main.nim
 ##   KNIT_DEV=1  …             # watch web/dist and reload the page
@@ -112,9 +112,11 @@ proc restartWatch(root: string) =
   if root.len == 0 or not dirExists(root):
     return
   try:
-    # Nimi v0.6.8 `defaultWatchOptions` filters `.git/objects/`, `.git/logs/`,
-    # `node_modules/`, `.venv/`, `target/`, `vendor/`, `dist/`, `build/`, etc.
-    let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = [".git/knit/"])
+    let dataNorm = types.normalizePath(dataDir())
+    var ignores = @[".git/knit/", "/EBWebView/"]
+    if dataNorm.len > 0:
+      ignores.add dataNorm
+    let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = ignores)
     repoWatcher = watch(root, opts, proc(e: FileEvent) =
       emitEvent("repo:changed", %*{"path": e.path.replace('\\', '/')}))
     hostEcho("knit: watching root#" & repoId(root))
@@ -123,9 +125,30 @@ proc restartWatch(root: string) =
     hostEcho("knit: watch 启动失败：" & e.msg)
     logWarn("watch", "watch failed: " & e.msg, [root])
 
+proc expandUserPath(path: string): string =
+  let trimmed = path.strip()
+  if trimmed == "~":
+    return getHomeDir()
+  if trimmed.startsWith("~/") or trimmed.startsWith("~\\"):
+    return getHomeDir() / trimmed[2 .. ^1]
+  trimmed
+
+proc nativeOsPath(path: string): string =
+  ## Convert Knit's normalized '/' paths into native OS paths for Win32 APIs
+  ## such as `SHCreateItemFromParsingName` (which returns E_INVALIDARG /
+  ## 0x80070057 when given forward slashes).
+  if path.len == 0:
+    return ""
+  when defined(windows):
+    result = normalizedPath(path.replace('/', '\\'))
+    if result.len == 2 and result[1] == ':':
+      result.add '\\'
+  else:
+    result = normalizedPath(path)
+
 proc setRoot(self: Shell, path: string): string =
   var settings = loadSettings()
-  settings.root = normalizePath(path)
+  settings.root = normalizePath(expandUserPath(path))
   settings.selectedRepoId = ""
   store.saveSettings(settings)
   clearIndex()
@@ -160,7 +183,7 @@ proc saveSettings(self: Shell, argsJson: string): string =
   try:
     let node = parseJson(argsJson)
     if node.hasKey("root") and node["root"].kind == JString:
-      let nextRoot = normalizePath(node["root"].getStr(""))
+      let nextRoot = normalizePath(expandUserPath(node["root"].getStr("")))
       if nextRoot.len > 0 and nextRoot != settings.root:
         settings.root = nextRoot
         clearIndex()
@@ -207,31 +230,39 @@ proc saveSettings(self: Shell, argsJson: string): string =
 proc revealPath(self: Shell, path: string): string =
   if path.len == 0:
     return $ %*{"ok": false, "error": "路径为空"}
-  if revealInFolder(path):
+  if revealInFolder(nativeOsPath(path)):
     result = $ %*{"ok": true}
   else:
     result = $ %*{"ok": false, "error": "路径不存在或无法打开资源管理器"}
 
 proc pickRoot(self: Shell): string =
   let current = loadSettings().root
-  let startDir = if current.len > 0 and dirExists(current): current else: getHomeDir()
-  let picked = dialog.open("选择根目录（knit 会扫描其下所有 git 仓库）",
-                           directory = true, defaultPath = startDir)
+  let startDir =
+    if current.len > 0 and dirExists(current): nativeOsPath(current)
+    else: nativeOsPath(getHomeDir())
+  var picked: seq[string]
+  try:
+    picked = dialog.open("选择根目录（knit 会扫描其下所有 git 仓库）",
+                         directory = true, defaultPath = startDir)
+  except CatchableError as e:
+    logWarn("dialog", "pickRoot with defaultPath failed, retrying without defaultPath: " & e.msg)
+    picked = dialog.open("选择根目录（knit 会扫描其下所有 git 仓库）",
+                         directory = true, defaultPath = "")
   if picked.len > 0:
-    result = normalizePath(picked[0])
+    result = types.normalizePath(picked[0])
   else:
     result = ""
 
 proc pickPatch(self: Shell): string =
-  let picked = dialog.open("选择 patch 文件", filters = @["*.patch", "*.diff"])
+  let picked = dialog.open("选择 patch 文件", filters = @["patch", "diff"])
   if picked.len > 0:
-    result = normalizePath(picked[0])
+    result = types.normalizePath(picked[0])
   else:
     result = ""
 
 proc openFile(self: Shell, path: string, line: int): string =
   let settings = loadSettings()
-  if openInEditor(path, line = max(1, line), col = 1,
+  if openInEditor(nativeOsPath(path), line = max(1, line), col = 1,
                   editorCommand = settings.editorCommand,
                   editorArgs = settings.editorArgs):
     result = $ %*{"ok": true}
@@ -289,7 +320,7 @@ proc locateDiskFrontendRoot(): string =
 
 proc createFrontendServer(): FileServer =
   ## Prefer explicit `KNIT_WEB` / `KNIT_DEV=1` disk serving when requested;
-  ## otherwise use Nimi v0.6.8's zero-extraction `newMemoryFileServer` when
+  ## otherwise use Nimi v0.8.0's zero-extraction `newMemoryFileServer` when
   ## compiled with `-d:knitEmbedWeb`, and mount `/blobs` for chunked diffs.
   let override = getEnv(EnvKnitWeb)
   let devMode = getEnv(EnvKnitDev) == "1"

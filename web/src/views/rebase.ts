@@ -18,9 +18,10 @@ export const renderRebaseModal = (onto: string, items: RebaseCommit[], busy: boo
 
   const rows = items
     .map((item, idx) => {
-      const options = ACTIONS.map(
-        (a) => `<option value="${a.value}"${item.action === a.value ? ' selected' : ''}>${a.label}</option>`,
-      ).join('');
+      const options = ACTIONS.map((a) => {
+        const disabled = idx === 0 && (a.value === 'squash' || a.value === 'fixup');
+        return `<option value="${a.value}"${item.action === a.value ? ' selected' : ''}${disabled ? ' disabled' : ''}>${a.label}</option>`;
+      }).join('');
       const needsMsg = item.action === 'reword' || item.action === 'squash';
       const dim = item.action === 'drop' ? ' dropped' : '';
       return `

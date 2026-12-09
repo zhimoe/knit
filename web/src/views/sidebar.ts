@@ -1,6 +1,6 @@
 import type { Repo } from '../types';
 import type { RepoFilter, RepoSort } from '../state';
-import { clockTime, highlightMatch, icon, langMeta, shortPath, timeCompact, tint } from './icons';
+import { basenameOf, clockTime, highlightMatch, icon, langMeta, shortPath, timeCompact, tint } from './icons';
 import { dirtyTotal, esc } from './util';
 
 export interface SidebarOptions {
@@ -287,7 +287,7 @@ export const renderSidebar = ({
           <div class="repo-row excluded-row" role="listitem" title="${esc(shortPath(p))}">
             <span class="lang-square" style="background:rgba(128,136,154,.12);color:var(--muted);border-color:rgba(128,136,154,.18)">GIT</span>
             <span class="repo-info">
-              <span class="repo-line1"><span class="repo-name">${esc(p.split('/').pop() ?? p)}</span></span>
+              <span class="repo-line1"><span class="repo-name">${esc(basenameOf(p))}</span></span>
               <span class="repo-line2"><span class="repo-branch">${esc(shortPath(p))}</span></span>
             </span>
             <button class="repo-action" type="button" data-restore="${esc(p)}" title="恢复到仓库列表">${icon('eye')}</button>

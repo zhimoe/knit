@@ -287,7 +287,10 @@ export const renderCommandPalette = (
     <span class="pop-title">命令面板</span>
     <span class="pop-sub">${esc(repo?.name ?? 'knit')} · ${shortcut('K')}</span>
   </div>
-  <div class="filter-list">
+  <div style="padding:7px 8px 3px">
+    <input class="field-input" id="cmdPaletteInput" placeholder="输入命令关键词筛选（↑↓ 选择，Enter 执行）…" autocomplete="off" spellcheck="false" style="height:28px;font-size:11.5px">
+  </div>
+  <div class="filter-list" id="cmdPaletteList">
     <button class="filter-option" type="button" data-cmd="branches">
       <span class="branch-ico">${icon('branch')}</span>
       <span class="filter-option-main"><span>分支 / Tags / Remotes 管理…</span><span class="filter-option-sub">branch / tag / remote</span></span>

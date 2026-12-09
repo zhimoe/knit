@@ -178,10 +178,34 @@ export function bindEvents(): void {
       renderSidebarOnly();
       return;
     }
+    if (target.id === 'cmdPaletteInput') {
+      const q = (target as HTMLInputElement).value.trim().toLowerCase();
+      const list = document.getElementById('cmdPaletteList');
+      if (list) {
+        const items = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-cmd]'));
+        let firstVisible: HTMLButtonElement | null = null;
+        for (const item of items) {
+          const text = (item.textContent ?? '').toLowerCase();
+          const show = !q || text.includes(q);
+          item.hidden = !show;
+          item.classList.remove('active');
+          if (show && !firstVisible && !item.disabled) firstVisible = item;
+        }
+        if (firstVisible) firstVisible.classList.add('active');
+      }
+      return;
+    }
     if (target.id === 'commitSearch') {
       state.filterQuery = (target as HTMLInputElement).value;
       state.commitIndex = 0;
+      state.compare = null;
+      state.filesHash = '';
       renderLogArea();
+      void loadCommitFiles().then(() => {
+        const first = state.commitFiles[0];
+        if (first) void openCommitDiff(first);
+        else renderDetailsArea();
+      });
       return;
     }
     if (target.id === 'msgBox') {
@@ -676,16 +700,28 @@ export function bindEvents(): void {
     if (authorBtn) {
       state.authorFilter = authorBtn.dataset.author ?? '';
       state.commitIndex = 0;
+      state.compare = null;
+      state.filesHash = '';
       closePopover();
-      void loadCommitFiles().then(() => render());
+      void loadCommitFiles().then(() => {
+        const first = state.commitFiles[0];
+        if (first) void openCommitDiff(first);
+        render();
+      });
       return;
     }
     const timeBtn = target.closest<HTMLElement>('[data-time]');
     if (timeBtn) {
       state.timeFilter = (timeBtn.dataset.time as AppState['timeFilter']) ?? 'all';
       state.commitIndex = 0;
+      state.compare = null;
+      state.filesHash = '';
       closePopover();
-      void loadCommitFiles().then(() => render());
+      void loadCommitFiles().then(() => {
+        const first = state.commitFiles[0];
+        if (first) void openCommitDiff(first);
+        render();
+      });
       return;
     }
     const fpBtn = target.closest<HTMLElement>('[data-filterpath]');
@@ -1223,9 +1259,55 @@ export function bindEvents(): void {
       return;
     }
 
+    if (target?.id === 'cmdPaletteInput' && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter')) {
+      const list = document.getElementById('cmdPaletteList');
+      if (list) {
+        const visible = Array.from(list.querySelectorAll<HTMLButtonElement>('[data-cmd]')).filter(
+          (b) => !b.hidden && !b.disabled,
+        );
+        if (visible.length) {
+          event.preventDefault();
+          const curIdx = Math.max(0, visible.findIndex((b) => b.classList.contains('active')));
+          if (event.key === 'Enter') {
+            visible[curIdx]?.click();
+          } else {
+            visible.forEach((b) => b.classList.remove('active'));
+            const nextIdx = (curIdx + (event.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length;
+            visible[nextIdx].classList.add('active');
+            visible[nextIdx].scrollIntoView({ block: 'nearest' });
+          }
+        }
+      }
+      return;
+    }
+
     if (event.key === 'Enter' && target?.id === 'pickaxeInput') {
       event.preventDefault();
       document.getElementById('pickaxeApplyBtn')?.click();
+      return;
+    }
+
+    if (event.key === 'Enter' && target?.id === 'rootInput') {
+      event.preventDefault();
+      document.getElementById('applyRootBtn')?.click();
+      return;
+    }
+
+    if (event.key === 'Enter' && (target?.id === 'cloneUrl' || target?.id === 'cloneParentDir' || target?.id === 'cloneFolderName')) {
+      event.preventDefault();
+      document.getElementById('doCloneBtn')?.click();
+      return;
+    }
+
+    if (event.key === 'Enter' && (target?.id === 'initParentDir' || target?.id === 'initName' || target?.id === 'initBranch')) {
+      event.preventDefault();
+      document.getElementById('doInitBtn')?.click();
+      return;
+    }
+
+    if (event.key === 'Enter' && (target?.id === 'idNameInput' || target?.id === 'idEmailInput')) {
+      event.preventDefault();
+      document.getElementById('saveIdentityBtn')?.click();
       return;
     }
 
@@ -1240,7 +1322,10 @@ export function bindEvents(): void {
       if (!commits.length) return;
       event.preventDefault();
       const next = Math.max(0, Math.min(commits.length - 1, currentCommitIndex() + (event.key === 'ArrowDown' ? 1 : -1)));
-      if (next !== state.commitIndex) {
+      if (next !== state.commitIndex || state.compare) {
+        state.compare = null;
+        state.selectedHashes.clear();
+        state.imagePreview = null;
         state.commitIndex = next;
         state.filesHash = '';
         state.selectedFile = null;

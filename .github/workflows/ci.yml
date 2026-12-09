@@ -19,11 +19,11 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.6.8
+      - name: Checkout nimi v0.8.0
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
-          ref: v0.6.8
+          ref: v0.8.0
           path: nimi
 
       - name: Install libgit2
@@ -82,11 +82,11 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.6.8
+      - name: Checkout nimi v0.8.0
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
-          ref: v0.6.8
+          ref: v0.8.0
           path: nimi
 
       - name: Install system dependencies

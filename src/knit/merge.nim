@@ -108,7 +108,7 @@ proc writeResolution*(repoPath, path, resolved: string): GitResult =
     return GitResult(code: -1, error: "拒绝写入仓库之外的路径")
   let full = normalizedPath(repoPath / path)
   let root = normalizedPath(repoPath)
-  if not (full == root or full.startsWith(root & $DirSep)):
+  if not (full == root or isPathUnder(full, repoPath)):
     return GitResult(code: -1, error: "拒绝写入仓库之外的路径")
   try:
     writeFile(full, resolved)

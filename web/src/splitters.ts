@@ -57,7 +57,7 @@ export function bindSplitters(): void {
         const area = document.getElementById('contentArea');
         if (!area) return;
         const rect = area.getBoundingClientRect();
-        const w = clamp(Math.round(rect.right - e.clientX), 340, Math.max(360, rect.width - 340));
+        const w = clamp(Math.round(rect.right - e.clientX), 280, Math.max(280, rect.width - 285));
         area.style.setProperty('--details-w', `${w}px`);
         lsSet('knit.split.details', `${w}px`);
       } else if (detailsSplit) {

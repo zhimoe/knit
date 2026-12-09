@@ -145,10 +145,45 @@ proc strArr*(items: seq[string]): JsonNode =
     result.add %item
 
 proc normalizePath*(path: string): string =
-  ## Stable form used for ids and comparisons: '/' separators, no trailing '/'.
+  ## Stable form used for ids and comparisons: '/' separators, no trailing '/'
+  ## (preserving Windows drive roots like `C:/`).
   result = path.replace('\\', '/')
   while result.len > 1 and result[^1] == '/':
+    if result.len == 3 and result[1] == ':':
+      break
     result.setLen(result.len - 1)
+
+proc pathKey*(path: string): string =
+  ## Case-insensitive normalized key on Windows; normalized path elsewhere.
+  when defined(windows):
+    normalizePath(path).toLowerAscii()
+  else:
+    normalizePath(path)
+
+proc truncateUtf8*(s: string, maxBytes: int): string =
+  ## Truncate a UTF-8 string to at most `maxBytes` bytes without splitting a
+  ## multi-byte UTF-8 codepoint.
+  if maxBytes <= 0 or s.len == 0:
+    return ""
+  if s.len <= maxBytes:
+    return s
+  var cut = maxBytes
+  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80:
+    dec cut
+  s[0 ..< cut]
+
+proc isPathUnder*(child, parent: string): bool =
+  ## Safe prefix check that handles drive roots (`C:\` / `/`) without doubling DirSep.
+  let c = normalizedPath(child)
+  var p = normalizedPath(parent)
+  if p.len == 0:
+    return false
+  if not p.endsWith($DirSep):
+    p.add $DirSep
+  when defined(windows):
+    c.toLowerAscii().startsWith(p.toLowerAscii())
+  else:
+    c.startsWith(p)
 
 proc sanitizeUtf8*(s: string): string =
   ## Git and filesystems may emit raw bytes (legacy encodings on Windows).

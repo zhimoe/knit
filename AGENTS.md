@@ -6,8 +6,9 @@
 ## 0. 顺序
 
 1. 读 [docs/01-product.md](docs/01-product.md) 明确范围（尤其「非目标」）。
-2. 读 `knit-prototype/index.html`，它是 UI 的唯一事实来源。
-3. 每个改动结束跑验收清单，全绿后再提交。
+2. 读 [docs/07-pitfalls.md](docs/07-pitfalls.md) 避开已踩过的 Windows / Nim / Git / CSS 坑点。
+3. 读 `knit-prototype/index.html`，它是 UI 的唯一事实来源。
+4. 每个改动结束跑验收清单，全绿后再提交。
 
 ## 1. 五条硬约束（违反即返工）
 
@@ -32,7 +33,7 @@
 ## 3. 代码约定
 
 **Nim**
-- 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.6.8 已采用无 GC 的 `SharedQueue`、CoW VFS 与独立流式通道，ARC 下完全稳定）。不引入其它新运行时特性。
+- 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.8.0 已采用无 GC 的 `SharedQueue`、CoW VFS 与独立流式通道，ARC 下完全稳定）。不引入其它新运行时特性。
 - 目录：`src/main.nim`（入口）、`src/knit/{env,types,store,logger,index,diff,merge,agent,events}.nim`，以及子模块目录 `src/knit/gitlib/`（FFI 与读加速）、`src/knit/git/`（CLI 运行器与读写子域）、`src/knit/services/`（按业务域拆分的后台 IPC 路由，`services.nim` 为门面）。详见 [src/knit/README.md](src/knit/README.md)。
 - 公开 proc 带 `*` 与简短 `##` 文档注释；错误统一走 `errEnvelope(kind, message, hint)`。
 - FFI 到 libgit2 的 `importc` 绑定集中在 `src/knit/gitlib/ffi.nim`（由 `src/knit/gitlib.nim` 门面统一导出），业务层不允许直接 `importc`。

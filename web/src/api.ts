@@ -140,12 +140,20 @@ export const api = {
       .call('Shell.setTheme', dark)
       .catch(() => ({ ok: false })),
 
-  openFile: (path: string, line = 0) => guard('Shell.openFile', () => bridge().call('Shell.openFile', path, line)),
+  openFile: (path: string, line = 0) =>
+    guard('Shell.openFile', async () => {
+      const raw = await bridge().call('Shell.openFile', path, line);
+      const parsed = JSON.parse(String(raw)) as { ok: boolean; error?: string };
+      if (!parsed.ok) throw new IpcError('internal', parsed.error || '打开文件失败');
+      return parsed;
+    }),
 
   revealPath: (path: string) =>
     guard('Shell.revealPath', async () => {
       const raw = await bridge().call('Shell.revealPath', path);
-      return JSON.parse(String(raw)) as { ok: boolean; error?: string };
+      const parsed = JSON.parse(String(raw)) as { ok: boolean; error?: string };
+      if (!parsed.ok) throw new IpcError('internal', parsed.error || '打开文件所在目录失败');
+      return parsed;
     }),
 
   saveSettings: (settings: Partial<HostState>) =>

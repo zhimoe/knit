@@ -121,6 +121,9 @@ export function closeModal(): void {
 }
 
 export function askConfirm(title: string, message: string, danger = false): Promise<boolean> {
+  if (danger && state.host && state.host.confirmDangerous === false) {
+    return Promise.resolve(true);
+  }
   return new Promise((resolve) => {
     if (state.modal?.kind === 'confirm') state.modal.data.resolve(false);
     state.modal = { kind: 'confirm', data: { title, message, danger, resolve } };
@@ -296,7 +299,7 @@ export function renderSidebarOnly(): void {
   const rootPath = state.host?.root ?? '';
   const rootNameEl = document.getElementById('rootName');
   const rootPathEl = document.getElementById('rootPath');
-  if (rootNameEl) rootNameEl.textContent = rootPath ? basenameOf(rootPath.replace(/\/+$/, '')) : '选择工作区根目录';
+  if (rootNameEl) rootNameEl.textContent = rootPath ? basenameOf(rootPath) : '选择工作区根目录';
   if (rootPathEl) rootPathEl.textContent = rootPath ? shortPath(rootPath) : '尚未设置根目录，点击选择…';
 
   const side = renderSidebar({

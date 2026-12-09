@@ -61,7 +61,7 @@
   margin: 1px 0 3px;
   min-width: 0;
   overflow: hidden;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .filter-chip {
   height: 23px;
@@ -670,10 +670,13 @@ body.resizing-v { cursor: row-resize; user-select: none; }
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 .main-content {
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -741,8 +744,10 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 .content-area {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(400px, 1fr) 5px var(--details-w, clamp(440px, 42vw, 660px));
+  grid-template-columns: minmax(280px, 1fr) 5px minmax(280px, min(var(--details-w, clamp(380px, 42vw, 660px)), calc(100% - 285px)));
 }
 .workspace.changes-mode { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .workspace.changes-mode .content-area { grid-template-columns: minmax(0, 1fr); }

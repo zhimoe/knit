@@ -72,21 +72,25 @@ export function avatarChip(name: string, cls = 'mini-avatar'): string {
 }
 
 export function dirnameOf(path: string): string {
-  const clean = path.replace(/\/+$/, '');
-  const parts = clean.split('/');
+  const norm = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = norm.split('/');
   parts.pop();
   return parts.length ? `${parts.join('/')}/` : '';
 }
 
 export function basenameOf(path: string): string {
-  const isDir = path.endsWith('/');
-  const clean = isDir ? path.replace(/\/+$/, '') : path;
+  const norm = path.replace(/\\/g, '/');
+  const isDir = norm.endsWith('/');
+  const clean = isDir ? norm.replace(/\/+$/, '') : norm;
   const base = clean.split('/').pop() || clean || path;
   return isDir ? `${base}/` : base;
 }
 
 export function shortPath(path: string): string {
-  return path.replace(/^\/Users\/[^/]+/, '~').replace(/^[A-Za-z]:\/Users\/[^/]+/, '~');
+  return path
+    .replace(/\\/g, '/')
+    .replace(/^\/Users\/[^/]+/, '~')
+    .replace(/^[A-Za-z]:\/Users\/[^/]+/i, '~');
 }
 
 export function timeCompact(epochMs: number): string {
@@ -176,14 +180,24 @@ function colorizeSegment(raw: string): string {
   return out;
 }
 
-/** Render a diff line with syntax coloring AND host-computed word-level hl range. */
+/** Render a diff line with syntax coloring AND host-computed word-level hl ranges. */
 export function renderHighlightedLine(text: string, hl?: [number, number][]): string {
   if (!text.length) return ' ';
   if (!hl || !hl.length) return colorizeSegment(text);
-  const [start, length] = hl[0];
-  if (start < 0 || length <= 0 || start >= text.length) return colorizeSegment(text);
-  const before = text.slice(0, start);
-  const marked = text.slice(start, start + length);
-  const after = text.slice(start + length);
-  return `${colorizeSegment(before)}<span class="w">${esc(marked)}</span>${colorizeSegment(after)}`;
+  const ranges = [...hl]
+    .filter(([s, l]) => s >= 0 && l > 0 && s < text.length)
+    .sort((a, b) => a[0] - b[0]);
+  if (!ranges.length) return colorizeSegment(text);
+  let out = '';
+  let cursor = 0;
+  for (const [start, length] of ranges) {
+    const s = Math.max(cursor, start);
+    const e = Math.min(text.length, start + length);
+    if (e <= s) continue;
+    if (s > cursor) out += colorizeSegment(text.slice(cursor, s));
+    out += `<span class="w">${esc(text.slice(s, e))}</span>`;
+    cursor = e;
+  }
+  if (cursor < text.length) out += colorizeSegment(text.slice(cursor));
+  return out || ' ';
 }

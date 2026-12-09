@@ -10,11 +10,11 @@ export function toast(message: string, tone: 'info' | 'success' | 'error' = 'inf
   const root = document.getElementById('toastRoot');
   if (!root) return;
   const ic = tone === 'success' ? 'check' : tone === 'error' ? 'x' : 'sparkles';
-  root.innerHTML = `<div class="toast ${tone}">${icon(ic)}<span>${esc(message)}</span></div>`;
+  root.innerHTML = `<div class="toast ${tone}"><span class="toast-icon">${icon(ic)}</span><span class="toast-text">${esc(message)}</span></div>`;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     if (root) root.innerHTML = '';
-  }, 2800);
+  }, tone === 'error' ? 4800 : 2800);
 }
 
 
@@ -51,6 +51,13 @@ export function showPopover(anchor: HTMLElement, key: string, html: string, widt
   }
   pop.style.left = `${left}px`;
   pop.style.top = `${top}px`;
+
+  const cmdInput = pop.querySelector<HTMLInputElement>('#cmdPaletteInput');
+  if (cmdInput) {
+    const first = pop.querySelector<HTMLButtonElement>('[data-cmd]:not([disabled])');
+    if (first) first.classList.add('active');
+    cmdInput.focus();
+  }
 }
 
 

@@ -5,7 +5,7 @@
 ```
 ┌─────────────────────── knit.exe (Nim, atomicArc) ─────────────────────────┐
 │  main.nim (UI 线程窗口与 Shell.* 短调用)                                   │
-│   ├─ nimi v0.6.8: 窗口 / WebView / nimi:// VFS / watch / dialog / log     │
+│   ├─ nimi v0.8.0: 窗口 / WebView / nimi:// VFS / watch / dialog / log     │
 │   ├─ env.nim / types.nim / store.nim / logger.nim / events.nim            │
 │   ├─ index.nim    根目录扫描、仓库发现、dirMtimes 增量失效                 │
 │   ├─ gitlib/      ffi.nim (全部 importc) + read.nim + diff_blame.nim      │
@@ -104,7 +104,7 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 
 ### 3.3 事件推送（宿主 → 前端）
 
-基于 nimi v0.6.8 的无 GC `queuePageEvent`（`core/pageevents.nim`）实时推送，无需轮询：
+基于 nimi v0.8.0 的无 GC `queuePageEvent`（`core/pageevents.nim`）实时推送，无需轮询：
 
 | 事件 | 机制 | 频率 |
 |---|---|---|
@@ -152,9 +152,9 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 - 命中后：标记仓库脏 → 300 ms debounce → `Repo.status({paths:[该仓库]})`。
 - 单次事件风暴上限：同一仓库 1 s 内最多触发 2 次 status。
 
-## 7. 框架能力对齐状态（已升级至 nimi v0.6.8）
+## 7. 框架能力对齐状态（已升级至 nimi v0.8.0）
 
-| 原问题 / 需求 | nimi v0.6.8 方案 | knit 当前状态 |
+| 原问题 / 需求 | nimi v0.8.0 方案 | knit 当前状态 |
 |---|---|---|
 | 后台 IPC 通道在 ARC/ORC 下堆损坏（SIGSEGV） | `core/sharedqueue.nim` 替代旧式 `Channel`，修复 `loop.nim` 锁初始化竞态 | 已切回 `--mm:atomicArc --threads:on`，`scripts/repro_nimi_ipc.nim --smoke` 纳入 CI 回归 |
 | 宿主 → 页面实时事件推送与流式/取消协议 | `queuePageEvent` / `window.nimi.on` / `window.nimi.stream` (`AbortSignal`) / `reportError` | 已移除 `Shell.pollEvents` 150 ms 轮询与手写共享内存环；Diff 切换接入 `AbortController` |

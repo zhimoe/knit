@@ -122,9 +122,10 @@ button:focus-visible,
 /* ============================= shell ============================= */
 .app {
   height: 100vh;
-  min-height: 720px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background:
     radial-gradient(1000px 500px at 18% -18%, rgba(91, 140, 255, 0.055), transparent 60%),
     var(--bg);
@@ -487,7 +488,9 @@ body.resizing-h .repo-row { cursor: col-resize; }
 .log-pane {
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) 28px 206px;
   background: #17181c;
 }
@@ -496,6 +499,8 @@ body.resizing-h .repo-row { cursor: col-resize; }
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   flex: none;
+  min-width: 0;
+  overflow: hidden;
 }
 .log-title-row { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .log-repo { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
@@ -511,7 +516,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
   border: 1px solid transparent;
 }
 .log-repo-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.log-repo-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.log-repo-line { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
 .log-repo-name { font-size: 13.5px; font-weight: 650; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .branch-pill {
   height: 18px;
@@ -538,9 +543,11 @@ body.resizing-h .repo-row { cursor: col-resize; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.log-tools { display: flex; align-items: center; gap: 6px; flex: none; }
+.log-tools { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .mini-search {
   width: 174px;
+  min-width: 96px;
+  flex: 0 1 174px;
   height: 26px;
   display: flex;
   align-items: center;
@@ -616,9 +623,11 @@ body.resizing-h .repo-row { cursor: col-resize; }
 .col-author { padding-left: 4px; }
 .col-date { text-align: right; }
 
-.commit-list { overflow-y: auto; overflow-x: hidden; min-height: 0; outline: none; }
+.commit-list { min-width: 0; overflow-y: auto; overflow-x: hidden; min-height: 0; outline: none; }
 .commit-row {
   height: var(--row-h);
+  min-width: 0;
+  overflow: hidden;
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr) 100px 80px;
   align-items: center;
@@ -696,7 +705,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
 .commit-row.selected .commit-hash { color: #75819a; }
 .merge-mark { display: inline-flex; align-items: center; color: #7d86a0; flex: none; }
 .merge-mark .ic { width: 10px; height: 10px; }
-.commit-author-cell { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 4px; }
+.commit-author-cell { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; padding-left: 4px; }
 .mini-avatar {
   width: 16px; height: 16px;
   border-radius: 50%;
@@ -708,7 +717,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
   letter-spacing: .01em;
 }
 .commit-author-name { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.commit-date-cell { font-size: 9.5px; color: var(--muted-2); text-align: right; white-space: nowrap; }
+.commit-date-cell { font-size: 9.5px; color: var(--muted-2); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .empty-log {
   height: 100%;
   min-height: 220px;

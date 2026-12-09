@@ -13,12 +13,14 @@ export interface ParsedRef {
   type: 'branch' | 'tag' | 'remote';
 }
 
+const REMOTE_PREFIX_RE = /^(origin|upstream|fork|remote|github|gitlab|bitbucket)\//i;
+
 export function parseRef(raw: string): ParsedRef {
   if (raw.startsWith('HEAD -> ')) return { name: raw.slice(8), type: 'branch' };
   if (raw === 'HEAD') return { name: 'HEAD', type: 'branch' };
   if (raw.startsWith('tag: ')) return { name: raw.slice(5), type: 'tag' };
   if (raw.startsWith('tag:')) return { name: raw.slice(4).trim(), type: 'tag' };
-  if (raw.startsWith('origin/') || raw.includes('/')) return { name: raw, type: 'remote' };
+  if (REMOTE_PREFIX_RE.test(raw)) return { name: raw, type: 'remote' };
   return { name: raw, type: 'branch' };
 }
 
@@ -278,8 +280,8 @@ export function renderLogRows(
   }
   if (end >= commits.length && footer) slice += footer;
 
-  return `<div class="logvirt" style="height:${totalHeight}px;position:relative">
-    <div style="position:absolute;left:0;right:0;top:${start * LOG_ROW_HEIGHT}px">${slice}</div>
+  return `<div class="logvirt" style="height:${totalHeight}px;position:relative;min-width:0;overflow:hidden">
+    <div style="position:absolute;left:0;right:0;top:${start * LOG_ROW_HEIGHT}px;min-width:0">${slice}</div>
   </div>`;
 }
 
@@ -304,6 +306,10 @@ export function renderQuickChanges(
   draft: Draft | null,
 ): { className: string; clickable: boolean; html: string } {
   if (!files.length) {
+    const syncParts: string[] = [];
+    if (repo.ahead && repo.ahead > 0) syncParts.push(`↑${repo.ahead} 待推送`);
+    if (repo.behind && repo.behind > 0) syncParts.push(`↓${repo.behind} 待拉取`);
+    const syncText = syncParts.length ? syncParts.join(' · ') : repo.ahead === null ? '无上游分支' : '✓ 已同步';
     return {
       className: 'quick-changes clean',
       clickable: false,
@@ -314,7 +320,7 @@ export function renderQuickChanges(
           <span class="qc-clean-text">没有未提交的更改 · ${esc(repo.branch ?? 'detached')}</span>
         </span>
         <span class="spacer"></span>
-        <span class="qc-hint">✓ 已同步</span>`,
+        <span class="qc-hint">${esc(syncText)}</span>`,
     };
   }
   const additions = files.reduce((s, f) => s + Math.max(0, f.additions), 0);

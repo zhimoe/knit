@@ -77,7 +77,24 @@ proc refsWork(args: string, context: IpcCallContext): string =
 
 const
   InlineLimit = 240 * 1024
-  ChunkSize = 180 * 1024
+  ChunkSize = 96 * 1024
+  PreviewByteBudget = 140 * 1024
+
+proc utf8ChunkBounds(text: string, maxBytes: int): seq[tuple[a, b: int]] =
+  ## Partition a UTF-8 string into contiguous slices of at most `maxBytes` bytes
+  ## without splitting multi-byte UTF-8 codepoints.
+  if text.len == 0:
+    return @[(0, 0)]
+  var pos = 0
+  while pos < text.len:
+    var stop = min(text.len, pos + maxBytes)
+    if stop < text.len:
+      while stop > pos and (ord(text[stop]) and 0xC0) == 0x80:
+        dec stop
+      if stop == pos:
+        stop = min(text.len, pos + maxBytes)
+    result.add (pos, stop)
+    pos = stop
 
 proc blobsDir(): string =
   dataDir() / "blobs"
@@ -109,16 +126,28 @@ proc diffData(d: DiffFile): string =
   cleanOldBlobs()
   let token = newBlobToken()
   writeFile(blobsDir() / (token & ".json"), text)
-  let chunks = max(1, (text.len + ChunkSize - 1) div ChunkSize)
+  let bounds = utf8ChunkBounds(text, ChunkSize)
+  let chunks = bounds.len
   var preview: seq[Hunk]
-  var budget = 200
+  var rowBudget = 200
+  var byteBudget = PreviewByteBudget
   for h in d.hunks:
-    if budget <= 0:
+    if rowBudget <= 0 or byteBudget <= 0:
       break
     var copy = h
-    copy.rows = h.rows[0 ..< min(budget, h.rows.len)]
-    preview.add copy
-    budget -= copy.rows.len
+    copy.rows = @[]
+    for row in h.rows:
+      if rowBudget <= 0 or byteBudget <= 0:
+        break
+      let est = row.text.len + 64
+      if copy.rows.len > 0 and est > byteBudget:
+        byteBudget = 0
+        break
+      copy.rows.add row
+      dec rowBudget
+      byteBudget -= est
+    if copy.rows.len > 0:
+      preview.add copy
   var trimmed = d
   trimmed.hunks = @[]
   trimmed.truncated = true
@@ -153,7 +182,7 @@ proc diffWork(args: string, context: IpcCallContext): string =
                           optBool(node, "untracked"), ignoreWs, contextLines)
       if d.path.len == 0:
         d.path = file
-      result = okEnvelope(%*{"diff": parseJson(diffData(d))})
+      result = limited(okEnvelope(%*{"diff": parseJson(diffData(d))}), "Diff 详情")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -171,16 +200,16 @@ proc chunkWork(args: string, context: IpcCallContext): string =
         return errEnvelope("notFound", "diff 分块已过期，请重新打开")
       discard context.isCancelled
       let text = readFile(path)
-      let count = max(1, (text.len + ChunkSize - 1) div ChunkSize)
+      let bounds = utf8ChunkBounds(text, ChunkSize)
+      let count = bounds.len
       if index < 0 or index >= count:
         return errEnvelope("notFound", "分块序号越界")
-      let start = index * ChunkSize
-      let stop = min(text.len, start + ChunkSize)
+      let (start, stop) = bounds[index]
       var data = newJObject()
       data["index"] = %index
       data["count"] = %count
       data["chunk"] = %text[start ..< stop]
-      result = okEnvelope(data)
+      result = limited(okEnvelope(data), "Diff 分块")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -223,7 +252,7 @@ proc diffRangeWork(args: string, context: IpcCallContext): string =
                           optInt(node, "contextLines", 3))
       if d.path.len == 0:
         d.path = file
-      result = okEnvelope(%*{"diff": parseJson(diffData(d))})
+      result = limited(okEnvelope(%*{"diff": parseJson(diffData(d))}), "Diff 详情")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 

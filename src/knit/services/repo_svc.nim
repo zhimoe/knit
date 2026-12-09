@@ -261,7 +261,7 @@ proc repoInitWork(args: string, context: IpcCallContext): string =
       let name = optStr(node, "name").strip()
       if dir.len == 0 and name.len > 0:
         dir = loadSettings().root / name
-      elif dir.len > 0 and name.len > 0 and not dir.endsWith(name):
+      elif dir.len > 0 and name.len > 0 and dir.lastPathPart != name:
         dir = dir / name
       let branch = optStr(node, "branch", "main")
       discard context.isCancelled

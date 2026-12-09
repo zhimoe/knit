@@ -37,7 +37,8 @@ proc branchPullWork(args: string, context: IpcCallContext): string =
       let conflicts = mergeConflicts(path)
       if res.code != 0 and conflicts.len > 0:
         return okEnvelope(%*{"ok": true, "conflict": true, "conflicts": strArr(conflicts)})
-      result = writeOk(res, %*{"ok": true, "conflict": false, "output": res.output.strip()})
+      result = limited(writeOk(res, %*{"ok": true, "conflict": false,
+        "output": truncateUtf8(res.output.strip(), 32_000)}), "Pull 输出")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -102,7 +103,8 @@ proc branchMergeWork(args: string, context: IpcCallContext): string =
       let conflicts = mergeConflicts(path)
       if res.code != 0 and (conflicts.len > 0 or mergeInProgress(path)):
         return okEnvelope(%*{"ok": true, "conflict": true, "conflicts": strArr(conflicts)})
-      result = writeOk(res, %*{"ok": true, "conflict": false, "output": res.output.strip()})
+      result = limited(writeOk(res, %*{"ok": true, "conflict": false,
+        "output": truncateUtf8(res.output.strip(), 32_000)}), "Pull 输出")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -166,7 +168,8 @@ proc branchRebaseWork(args: string, context: IpcCallContext): string =
       let state = rebaseState(path)
       if res.code != 0 and (conflicts.len > 0 or state.inProgress):
         return okEnvelope(%*{"ok": true, "conflict": true, "conflicts": strArr(conflicts)})
-      result = writeOk(res, %*{"ok": true, "conflict": false, "output": res.output.strip()})
+      result = limited(writeOk(res, %*{"ok": true, "conflict": false,
+        "output": truncateUtf8(res.output.strip(), 32_000)}), "Pull 输出")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 

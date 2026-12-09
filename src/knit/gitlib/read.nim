@@ -123,10 +123,19 @@ when defined(knitLibgit2):
           result[key] = (adds.int, dels.int, false)
 
   proc countUntrackedFile(repoPath, relPath: string): LineStats =
+    const MaxCountBytes = 2 * 1024 * 1024
     let full = repoPath / relPath
     if not fileExists(full):
       return (0, 0, false)
     try:
+      let sz = getFileSize(full)
+      if sz > MaxCountBytes:
+        let f = open(full, fmRead)
+        defer: f.close()
+        var head = newString(min(8192, sz.int))
+        let n = f.readChars(head)
+        head.setLen(n)
+        return (0, 0, '\0' in head)
       let data = readFile(full)
       if data.len > 0 and '\0' in data:
         return (0, 0, true)
@@ -205,7 +214,10 @@ when defined(knitLibgit2):
         result.add FileEntry(path: path, status: "A", group: "unstaged",
                              additions: stats.additions, deletions: 0,
                              binary: stats.binary, untracked: true)
-        continue
+        if (st and (GIT_STATUS_INDEX_NEW or GIT_STATUS_INDEX_MODIFIED or
+                    GIT_STATUS_INDEX_DELETED or GIT_STATUS_INDEX_RENAMED or
+                    GIT_STATUS_INDEX_TYPECHANGE)) == 0:
+          continue
 
       if (st and (GIT_STATUS_INDEX_NEW or GIT_STATUS_INDEX_MODIFIED or
                   GIT_STATUS_INDEX_DELETED or GIT_STATUS_INDEX_RENAMED or

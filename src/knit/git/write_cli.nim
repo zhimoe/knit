@@ -2,6 +2,7 @@
 
 import std/[monotimes, os, strutils, tables, times]
 
+import ../types
 import ./runner
 
 proc bookmarkBefore*(repoPath, op: string) =
@@ -35,6 +36,9 @@ proc resetTo*(repoPath, rev, mode: string): GitResult =
 proc addFile*(repoPath, path: string): GitResult =
   runGit(repoPath, ["add", "--", path], timeoutMs = 120_000)
 
+proc hasHeadCommit(repoPath: string): bool =
+  runGit(repoPath, ["rev-parse", "--verify", "HEAD"], okCodes = @[0, 1, 128]).code == 0
+
 proc stageFiles*(repoPath: string, paths: seq[string], staged: bool): GitResult =
   if paths.len == 0:
     return GitResult(code: 0)
@@ -43,6 +47,10 @@ proc stageFiles*(repoPath: string, paths: seq[string], staged: bool): GitResult 
     args.add paths
     result = runGit(repoPath, args, timeoutMs = 120_000)
   else:
+    if not hasHeadCommit(repoPath):
+      var args = @["rm", "--cached", "-f", "--"]
+      args.add paths
+      return runGit(repoPath, args, timeoutMs = 120_000)
     var args = @["restore", "--staged", "--"]
     args.add paths
     result = runGit(repoPath, args, timeoutMs = 120_000)
@@ -95,9 +103,14 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
   result = GitResult(code: 0)
   if tracked.len > 0:
     # Unstage if staged, then check which files remain tracked in HEAD/index.
-    var unstageArgs = @["restore", "--staged", "--"]
-    unstageArgs.add tracked
-    discard runGit(repoPath, unstageArgs, timeoutMs = 60_000, okCodes = @[0, 1, 128])
+    if hasHeadCommit(repoPath):
+      var unstageArgs = @["restore", "--staged", "--"]
+      unstageArgs.add tracked
+      discard runGit(repoPath, unstageArgs, timeoutMs = 60_000, okCodes = @[0, 1, 128])
+    else:
+      var rmArgs = @["rm", "--cached", "-f", "--"]
+      rmArgs.add tracked
+      discard runGit(repoPath, rmArgs, timeoutMs = 60_000, okCodes = @[0, 1, 128])
     var afterArgs = @["ls-files", "-z", "--"]
     afterArgs.add tracked
     let afterRes = runGit(repoPath, afterArgs, okCodes = @[0, 1])
@@ -118,12 +131,11 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
       result = runGit(repoPath, args, timeoutMs = 120_000, retryLock = true)
       if result.code != 0:
         return
-  let rootNorm = normalizedPath(repoPath)
   for p in untracked:
     if p.len == 0 or p.isAbsolute or ".." in p.replace('\\', '/').split('/'):
       continue
     let full = normalizedPath(repoPath / p)
-    if full.startsWith(rootNorm & $DirSep):
+    if isPathUnder(full, repoPath):
       try:
         if fileExists(full):
           removeFile(full)
@@ -203,7 +215,9 @@ proc applyPatchFile*(repoPath, path: string): GitResult =
 proc writeWorkdirPatch*(repoPath, path: string): GitResult =
   ## Snapshot current changes (staged + unstaged + untracked) as a patch that
   ## `git apply --3way` can consume later.
-  let tracked = runGit(repoPath, ["diff", "HEAD", "--binary"])
+  let tracked =
+    if hasHeadCommit(repoPath): runGit(repoPath, ["diff", "HEAD", "--binary"])
+    else: runGit(repoPath, ["diff", "--cached", "--binary"])
   var text = tracked.output
   let untracked = runGit(repoPath, ["ls-files", "--others", "--exclude-standard", "-z"])
   if untracked.code == 0:
@@ -214,6 +228,8 @@ proc writeWorkdirPatch*(repoPath, path: string): GitResult =
                                      "/dev/null", p], okCodes = @[0, 1])
       if single.output.len > 0:
         text.add single.output
+  if text.strip().len == 0:
+    return GitResult(code: -1, error: "没有可保存的改动")
   result = GitResult(code: 0, output: text)
   try:
     let parent = path.parentDir
@@ -222,8 +238,6 @@ proc writeWorkdirPatch*(repoPath, path: string): GitResult =
     writeFile(path, text)
   except CatchableError as e:
     result = GitResult(code: -1, error: e.msg)
-  if result.code == 0 and text.strip().len == 0:
-    result = GitResult(code: -1, error: "没有可保存的改动")
 
 proc cherryPickMany*(repoPath: string, hashes: seq[string]): GitResult =
   ## Cherry-pick one or more commits in order.

@@ -144,11 +144,11 @@ export async function discardSelectedLinesAt(hunkIndex: number): Promise<void> {
 }
 
 export function openDiscardModal(): void {
-  const staged = stagedFiles(state.changes);
   const selected = state.changes.find((f) => changeKey(f) === state.selectedChangeKey);
-  const targets = staged.length ? staged : selected ? [selected] : [];
+  const unstaged = state.changes.filter((f) => f.group === 'unstaged');
+  const targets = selected ? [selected] : unstaged.length ? unstaged : state.changes;
   if (!targets.length) {
-    toast('先勾选或选中要放弃的文件');
+    toast('先选中要放弃更改的文件');
     return;
   }
   state.modal = { kind: 'discard', data: { targets } };
@@ -240,8 +240,8 @@ export async function submitCommit(push: boolean): Promise<void> {
       renderModal();
       toast('请先配置 Git 用户名和邮箱', 'info');
     } else {
-      report(error);
-      toast('提交失败，草稿已保留', 'error');
+      const detail = error instanceof Error ? error.message : String(error);
+      toast(`${detail}（草稿已保留）`, 'error');
     }
   } finally {
     state.busy = null;

@@ -96,8 +96,8 @@ function renderImageDiff(preview: ImagePreview, mode: 'side' | 'slider', slider:
       ${
         canSlider
           ? `<span class="diff-mode-seg" role="group" aria-label="图片对比模式">
-              <button class="diff-mode-btn${activeMode === 'side' ? ' active' : ''}" type="button" data-img-mode="side" title="并排对比">并排</button>
-              <button class="diff-mode-btn${activeMode === 'slider' ? ' active' : ''}" type="button" data-img-mode="slider" title="滑块叠层对比">滑块</button>
+              <button class="diff-mode-btn img-mode-btn${activeMode === 'side' ? ' active' : ''}" type="button" data-img-mode="side" title="并排对比">并排</button>
+              <button class="diff-mode-btn img-mode-btn${activeMode === 'slider' ? ' active' : ''}" type="button" data-img-mode="slider" title="滑块叠层对比">滑块</button>
             </span>`
           : ''
       }
@@ -469,8 +469,13 @@ export const buildLinesPatch = (
 
   if (!hasChanges) return '';
   let patch = `diff --git a/${oldPath} b/${file.path}\n`;
-  patch += `--- a/${oldPath}\n`;
-  patch += `+++ b/${file.path}\n`;
+  if (file.status === 'A' && mode === 'stage') {
+    patch += `new file mode 100644\n--- /dev/null\n+++ b/${file.path}\n`;
+  } else if (file.status === 'D' && mode === 'stage') {
+    patch += `deleted file mode 100644\n--- a/${oldPath}\n+++ /dev/null\n`;
+  } else {
+    patch += `--- a/${oldPath}\n+++ b/${file.path}\n`;
+  }
   patch += `@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@\n`;
   patch += `${outLines.join('\n')}\n`;
   return patch;

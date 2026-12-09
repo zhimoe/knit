@@ -17,12 +17,18 @@ export function renderContextMenu(items: ContextMenuItem[]): string {
     .join('');
 }
 
+let activeContextMenuClose: (() => void) | null = null;
+
 export function mountContextMenu(
   items: ContextMenuItem[],
   x: number,
   y: number,
   onSelect: (id: string) => void,
 ): () => void {
+  if (activeContextMenuClose) {
+    activeContextMenuClose();
+    activeContextMenuClose = null;
+  }
   const root = document.getElementById('contextMenuRoot');
   if (!root) return () => undefined;
 
@@ -40,12 +46,14 @@ export function mountContextMenu(
   menu.style.top = `${top}px`;
 
   const close = (): void => {
+    if (activeContextMenuClose === close) activeContextMenuClose = null;
     root.innerHTML = '';
     document.removeEventListener('mousedown', onDocDown, true);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', close);
     window.removeEventListener('blur', close);
   };
+  activeContextMenuClose = close;
 
   const onDocDown = (e: MouseEvent): void => {
     const target = e.target as HTMLElement | null;

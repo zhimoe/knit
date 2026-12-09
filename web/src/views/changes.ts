@@ -150,7 +150,10 @@ export function renderChangesTreePanel(
       <div class="cv-clean-state">
         <span class="clean-icon">${icon('check')}</span>
         <strong>工作区干净</strong>
-        <span>没有未提交的更改。可以回到 Log 继续查看提交历史。</span>
+        <span>没有未提交的更改。可以回到 Log 查看历史，或直接修改上次提交信息。</span>
+        <button class="btn" type="button" data-action="amend-last-commit" style="margin-top:4px">
+          ${icon('edit')} 修改上次提交（Amend）
+        </button>
       </div>`;
   }
 
@@ -182,7 +185,7 @@ export function renderChangesTreePanel(
       </label>
       <span class="change-count" id="changeCount">${staged.length} / ${files.length}</span>
       <button class="discard-btn" id="discardChangesBtn" type="button" data-action="discard-changes"
-        title="放弃已勾选（或当前选中）文件的更改（会先保存快照）">
+        title="放弃当前选中文件的更改（会先保存快照）">
         ${icon('undo')}<span>放弃更改</span>
       </button>
       <span class="spacer"></span>

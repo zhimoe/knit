@@ -1,5 +1,5 @@
 {.used.}
-## Verification suite for Knit's Nimi v0.6.8 host foundation:
+## Verification suite for Knit's Nimi v0.8.0 host foundation:
 ## - Pure-Nim FIPS 180-4 SHA-1 & `repoId` compatibility
 ## - Real-time `events.nim` -> `pageevents` delivery without `pollEvents`
 ## - `IpcCallContext` cancellation across 8-way `statusBatch` / `Repo.status`
@@ -59,7 +59,7 @@ proc stressWorker(arg: StressWorkerArg) {.thread.} =
       if not parseJson(csRaw){"ok"}.getBool(false):
         discard arg.failures[].fetchAdd(1)
 
-suite "Nimi v0.6.8 host upgrade":
+suite "Nimi v0.8.0 host upgrade":
   test "sha1Hex matches FIPS 180-4 vectors and preserves repoId":
     check sha1Hex("") == "da39a3ee5e6b4b0d3255bfef95601890afd80709"
     check sha1Hex("abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
