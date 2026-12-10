@@ -25,12 +25,12 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
    - `index.nim`: Incremental filesystem-only workspace scanner (`dirMtimes` cache).
    - `diff.nim`: Unified diff parser, UTF-16 CJK-safe word-level LCS highlights, range diff, and bounded base64 image diff preview.
    - `merge.nim`: Conflict marker parser (`ours` / `base` / `theirs`) and path-confined resolution writer.
-   - `agent.nim`: Streaming `pi` / `codex` / shell sessions, prompt + skills assembly, and read-only dirty worktree recovery.
+   - `terminal.nim`: Workspace shell sessions, stdin writes, byte-streamed UTF-8-safe output, and process-tree cleanup.
 
 4. **Background IPC Services**
    - `services.nim` + `services/{common,repo_svc,log_diff_svc,stage_commit_svc,branch_remote_svc,rebase_merge_svc,shelf_worktree_svc}.nim`:
      - `common.nim`: Shared JSON argument decoders, 250 KB payload guard, stderr-to-kind mapping, and 64-stripe per-repo write locks.
-     - Domain `*_svc.nim` modules isolate `Repo`, `Log`/`Diff`/`Blame`, `Stage`/`Commit`, `Branch`/`Tag`/`Remote`, `Merge`/`Rebase`, and `Shelf`/`Worktree`/`Agent`/`Git`/`External` so parallel feature work does not collide.
+     - Domain `*_svc.nim` modules isolate `Repo`, `Log`/`Diff`/`Blame`, `Stage`/`Commit`, `Branch`/`Tag`/`Remote`, `Merge`/`Rebase`, and `Shelf`/`Worktree`/`Term`/`Git`/`External` so parallel feature work does not collide.
 
 ## Independent Verification
 

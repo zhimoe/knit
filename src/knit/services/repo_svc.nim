@@ -14,7 +14,8 @@ proc scanWork(args: string, context: IpcCallContext): string =
     try:
       let node = payload(args)
       let root = optStr(node, "root")
-      if root.len == 0:
+      let extraRoots = strListArg(node, "extraRoots")
+      if root.len == 0 and extraRoots.len == 0:
         var empty = newJObject()
         empty["repos"] = newJArray()
         empty["scanned"] = %0
@@ -23,10 +24,10 @@ proc scanWork(args: string, context: IpcCallContext): string =
         empty["ms"] = %0
         return okEnvelope(empty)
       let globs = strListArg(node, "excludeGlobs")
-      let depth = optInt(node, "scanDepth", 4)
+      let depth = optInt(node, "scanDepth", 2)
       let started = getMonoTime()
       let prev = loadIndexFull(root)
-      let res = scanIncremental(root, globs, depth, prev)
+      let res = scanWorkspace(root, extraRoots, globs, depth, prev)
       saveIndex(root, res.repos, res.dirMtimes, res.dirSubdirs, globs, depth)
       var data = newJObject()
       data["repos"] = toJson(res.repos)
@@ -196,7 +197,13 @@ proc cachedWork(args: string, context: IpcCallContext): string =
       let node = payload(args)
       let root = optStr(node, "root")
       discard context.isCancelled
-      result = okEnvelope(toJson(loadIndex(root)))
+      # A cache produced with a different scan depth (e.g. before the v2
+      # depth-2 migration) would paint stale repos until the scan finishes.
+      let cached = loadIndexFull(root)
+      let repos =
+        if cached.scanDepth == loadSettings().scanDepth: cached.repos
+        else: newSeq[Repo]()
+      result = okEnvelope(toJson(repos))
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 

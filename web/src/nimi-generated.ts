@@ -30,6 +30,9 @@ export const Shell = {
   pickRoot(): Promise<string> {
     return call("Shell.pickRoot") as Promise<string>;
   },
+  pickExtraRoot(): Promise<string> {
+    return call("Shell.pickExtraRoot") as Promise<string>;
+  },
   openFile(path: string, line: number): Promise<string> {
     return call("Shell.openFile", path, line) as Promise<string>;
   },
@@ -182,21 +185,15 @@ export const Git = {
   },
 } as const;
 
-export const Agent = {
-  config(args: string): Promise<string> {
-    return call("Agent.config", args) as Promise<string>;
-  },
+export const Term = {
   start(args: string): Promise<string> {
-    return call("Agent.start", args) as Promise<string>;
+    return call("Term.start", args) as Promise<string>;
   },
   write(args: string): Promise<string> {
-    return call("Agent.write", args) as Promise<string>;
+    return call("Term.write", args) as Promise<string>;
   },
   stop(args: string): Promise<string> {
-    return call("Agent.stop", args) as Promise<string>;
-  },
-  restore(args: string): Promise<string> {
-    return call("Agent.restore", args) as Promise<string>;
+    return call("Term.stop", args) as Promise<string>;
   },
 } as const;
 

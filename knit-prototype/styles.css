@@ -3682,6 +3682,9 @@ body.resizing-v .term-splitter.active {
 .top-chip-badge.behind { background: var(--red-dim); color: var(--red); }
 .sidebar-head-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
 .sidebar-head-top .eyebrow { margin-bottom: 0; }
+.sidebar-head-actions { display: inline-flex; align-items: center; gap: 4px; }
+.sidebar-head-tools { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
 .sidebar-add-btn { display: inline-flex; align-items: center; gap: 3px; height: 21px; padding: 0 7px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface); color: var(--text-soft); font-size: 10px; font-weight: 550; }
 .sidebar-add-btn .ic { width: 11px; height: 11px; }
+.sidebar-add-btn.icon-only { width: 21px; padding: 0; justify-content: center; }
 .sidebar-add-btn:hover { color: var(--accent-ink); border-color: var(--accent-border); background: var(--accent-dim); }

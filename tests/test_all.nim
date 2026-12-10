@@ -1,6 +1,6 @@
-import std/[unittest, json, os, strutils, algorithm, tables]
+import std/[unittest, json, os, strutils, algorithm, tables, times]
 
-import ../src/knit/[agent, env, types, gitops, index, logger, store, services]
+import ../src/knit/[env, events, terminal, types, gitops, index, logger, store, services]
 import ./fixtures
 import ./test_diff
 import ./test_merge
@@ -96,6 +96,61 @@ suite "scan":
     check res.skipped >= 2
     removeDir(root)
 
+  test "depth 2 finds both common layouts and does not descend further":
+    let root = getTempDir() / "knit-scan-layout-test"
+    removeDir(root)
+    # Layout A: <root>/<repo>
+    createDir(root / "repo-a" / ".git")
+    createDir(root / "repo-b" / ".git")
+    # Layout B: <root>/<lang>/<repo>
+    for pair in [("py", "p1"), ("js", "j1"), ("zig", "z1"), ("rs", "r1")]:
+      createDir(root / pair[0] / pair[1] / ".git")
+    # Level 3 must stay invisible at depth 2.
+    createDir(root / "py" / "group" / "too-deep" / ".git")
+    defer: removeDir(root)
+
+    let res = scan(root, @["node_modules"], depth = 2)
+    var names: seq[string]
+    for repo in res.repos:
+      names.add repo.name
+    names.sort()
+    check names == @["j1", "p1", "r1", "repo-a", "repo-b", "z1"]
+    check res.scanned >= 6
+
+  test "scanWorkspace merges extra roots, direct repos and dedupes":
+    let mainRoot = getTempDir() / "knit-scan-extra-main"
+    let external = getTempDir() / "knit-scan-extra-external"
+    let repoDir = getTempDir() / "knit-scan-extra-repo"
+    for dir in [mainRoot, external, repoDir]:
+      removeDir(dir)
+      createDir(dir)
+    defer:
+      for dir in [mainRoot, external, repoDir]:
+        removeDir(dir)
+
+    # Main root covers both supported layouts.
+    createDir(mainRoot / "direct" / ".git")
+    createDir(mainRoot / "py" / "langrepo" / ".git")
+    # Manually added directory: scanned at the same depth.
+    createDir(external / "outside" / ".git")
+    # Manually added repo: contributes only itself, never descends.
+    createDir(repoDir / ".git")
+    createDir(repoDir / "nested" / ".git")
+
+    let res = scanWorkspace(mainRoot,
+                            @[external, repoDir, mainRoot / "direct", repoDir],
+                            @["node_modules"], 2, IndexCache())
+    var names: seq[string]
+    for repo in res.repos:
+      names.add repo.name
+    names.sort()
+    check names == @["direct", "knit-scan-extra-repo", "langrepo", "outside"]
+
+    # A workspace may consist solely of manually added roots.
+    let onlyExtra = scanWorkspace("", @[repoDir], @[], 2, IndexCache())
+    check onlyExtra.repos.len == 1
+    check onlyExtra.repos[0].name == "knit-scan-extra-repo"
+
   test "incremental scan reuses unchanged directories via dirMtimes":
     let root = getTempDir() / "knit-inc-scan-test"
     removeDir(root)
@@ -143,10 +198,71 @@ suite "settings":
   test "defaults include the exclusion rules from the spec":
     let s = defaultSettings()
     check "node_modules" in s.excludeGlobs
-    check s.scanDepth == 4
-    check s.schemaVersion == 1
-    # Must never default to scanning the entire user home directory.
-    check s.root != normalizePath(getHomeDir())
+    check s.scanDepth == 2
+    check s.schemaVersion == 2
+    # First launch must not pre-select ~/code, the home directory, or anything
+    # else: the user explicitly picks a workspace root.
+    check s.root == ""
+
+  test "fresh data dir starts with no workspace root and depth 2":
+    let dir = getTempDir() / "knit-settings-fresh-test"
+    removeDir(dir)
+    createDir(dir)
+    let prev = getEnv(EnvKnitDataDir)
+    defer:
+      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+      else: delEnv(EnvKnitDataDir)
+      removeDir(dir)
+    putEnv(EnvKnitDataDir, dir)
+
+    let s = loadSettings()
+    check s.root == ""
+    check s.scanDepth == 2
+    check s.schemaVersion == 2
+    check not fileExists(dir / "settings.json")
+
+  test "extra roots persist, normalize and dedupe":
+    let dir = getTempDir() / "knit-settings-extra-test"
+    removeDir(dir)
+    createDir(dir)
+    let prev = getEnv(EnvKnitDataDir)
+    defer:
+      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+      else: delEnv(EnvKnitDataDir)
+      removeDir(dir)
+    putEnv(EnvKnitDataDir, dir)
+
+    var s = defaultSettings()
+    s.extraRoots = @["/tmp/extra-a", "/tmp/extra-b"]
+    saveSettings(s)
+    check loadSettings().extraRoots == @["/tmp/extra-a", "/tmp/extra-b"]
+
+    writeFile(dir / "settings.json",
+              """{"schemaVersion":2,"extraRoots":["/tmp/a","/tmp/a","/tmp/b"]}""")
+    check loadSettings().extraRoots == @["/tmp/a", "/tmp/b"]
+
+  test "schemaVersion 1 migrates the old implicit depth 4 to 2":
+    let dir = getTempDir() / "knit-settings-migrate-test"
+    removeDir(dir)
+    createDir(dir)
+    let prev = getEnv(EnvKnitDataDir)
+    defer:
+      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+      else: delEnv(EnvKnitDataDir)
+      removeDir(dir)
+    putEnv(EnvKnitDataDir, dir)
+
+    writeFile(dir / "settings.json",
+              """{"schemaVersion":1,"root":"/tmp/ws","scanDepth":4}""")
+    let migrated = loadSettings()
+    check migrated.schemaVersion == 2
+    check migrated.scanDepth == 2
+    check migrated.root == normalizePath("/tmp/ws")
+
+    # Once schemaVersion is 2, an explicit depth 4 must be preserved.
+    writeFile(dir / "settings.json",
+              """{"schemaVersion":2,"root":"/tmp/ws","scanDepth":4}""")
+    check loadSettings().scanDepth == 4
 
   test "resolveTerminalCommand honors configured shell and args":
     var s = defaultSettings()
@@ -247,29 +363,7 @@ suite "P0 release polish (lang detection, stash pop, branch ops, identity)":
     check repoOpAction(repo, "cherry-pick", "abort").code == 0
     check activeRepoOp(repo) == ""
 
-suite "P1 agent presets & worktree hand discovery":
-  test "default agent config includes claude, codex, gemini, pi with availability":
-    let dir = getTempDir() / "knit-agent-cfg-test"
-    removeDir(dir)
-    createDir(dir)
-    let prev = getEnv(EnvKnitDataDir)
-    defer:
-      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
-      else: delEnv(EnvKnitDataDir)
-      removeDir(dir)
-    putEnv(EnvKnitDataDir, dir)
-    let cfg = configJson()
-    var ids: seq[string]
-    for a in cfg["agents"]:
-      ids.add a["id"].getStr("")
-      check a.hasKey("available")
-    check "codex" in ids
-    check "claude" in ids
-    check "gemini" in ids
-    check "pi" in ids
-    check detectAgentCommand("git").len > 0
-    check detectAgentCommand("nonexistent-knit-cli-99999").len == 0
-
+suite "P1 worktree hand discovery":
   test "scan discovers .knit/hands worktrees and detectWorktreeMeta resolves parent":
     let ws = getTempDir() / "knit-hands-scan-test"
     removeDir(ws)
@@ -301,6 +395,78 @@ suite "P1 agent presets & worktree hand discovery":
         check r.worktreeOf == normalizePath(mainRepo)
         check r.handId == "h123456"
     check foundHand
+
+suite "terminal output framing":
+  test "terminal output streams before the process exits":
+    let dir = getTempDir() / "knit-terminal-stream-test"
+    removeDir(dir)
+    createDir(dir)
+    let prev = getEnv(EnvKnitDataDir)
+    defer:
+      setEventObserver(nil)
+      if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+      else: delEnv(EnvKnitDataDir)
+      removeDir(dir)
+    putEnv(EnvKnitDataDir, dir)
+
+    when defined(windows):
+      let shell = getEnv("COMSPEC", "cmd.exe")
+      let shellArgs = @["/d", "/q", "/c", "echo ONE & ping -n 2 127.0.0.1 >nul & echo TWO"]
+    else:
+      let shell = "/bin/sh"
+      let shellArgs = @["-c", "echo ONE; sleep 0.4; echo TWO"]
+    writeFile(dir / "settings.json", $ %*{
+      "schemaVersion": 2,
+      "terminal": {"shell": shell, "args": shellArgs}})
+
+    var observed: seq[tuple[name, payload: string, at: float]]
+    proc observer(name, payload: string) {.nimcall, gcsafe.} =
+      {.cast(gcsafe).}:
+        observed.add (name, payload, epochTime())
+    setEventObserver(observer)
+
+    let repo = dir / "repo"
+    createDir(repo)
+    let res = runTerminal(repo, "stream-test")
+    check res{"code"}.getInt(-1) == 0
+
+    var firstOutput = 0.0
+    var exitedAt = 0.0
+    for item in observed:
+      if item.name == "term:output" and "ONE" in item.payload and firstOutput == 0.0:
+        firstOutput = item.at
+      if item.name == "term:exit":
+        exitedAt = item.at
+    check firstOutput > 0.0
+    check exitedAt > 0.0
+    # The first line must arrive well before the second line / process exit.
+    check firstOutput < exitedAt - 0.15
+
+  test "splitCompleteUtf8 keeps partial UTF-8 and CRLF boundaries intact":
+    let whole = splitCompleteUtf8("你好")
+    check whole.ready == "你好"
+    check whole.rest == ""
+
+    # "你" E4 BD A0 followed by the first two bytes of "好" E5 A5 BD.
+    let partial = splitCompleteUtf8("你\xE5\xA5")
+    check partial.ready == "你"
+    check partial.rest == "\xE5\xA5"
+
+    let bareContinuation = splitCompleteUtf8("\xA5\xBD")
+    check bareContinuation.ready == ""
+    check bareContinuation.rest == "\xA5\xBD"
+
+    let crlfSplit = splitCompleteUtf8("abc\r")
+    check crlfSplit.ready == "abc"
+    check crlfSplit.rest == "\r"
+    let crlfJoined = splitCompleteUtf8("abc\r\n")
+    check crlfJoined.ready == "abc\r\n"
+    check crlfJoined.rest == ""
+
+    # Invalid bytes are passed through to decodeProcessOutput for sanitizing.
+    let invalid = splitCompleteUtf8("\xFF")
+    check invalid.ready == "\xFF"
+    check invalid.rest == ""
 
 suite "logger redaction & rotation":
   test "redacts repo paths and tokens and rotates files":

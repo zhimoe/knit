@@ -1,10 +1,10 @@
-## `Shelf.*`, `Worktree.*`, `Git.console`, `External.openTemp`, and `Agent.*` IPC registration.
+## `Shelf.*`, `Worktree.*`, `Git.console`, `External.openTemp`, and `Term.*` IPC registration.
 
 import std/[algorithm, json, monotimes, os, strutils, times]
 
 import nimi
 
-import ../[agent, gitops, store, types]
+import ../[gitops, store, terminal, types]
 import ./common
 
 # --- shelf -----------------------------------------------------------------
@@ -233,18 +233,6 @@ proc openTempWork(args: string, context: IpcCallContext): string =
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
-proc agentConfigWork(args: string, context: IpcCallContext): string =
-  {.cast(gcsafe).}:
-    try:
-      discard args
-      discard context.isCancelled
-      let path = agent.ensureDefaultConfig()
-      var data = agent.configJson()
-      data["configPath"] = %path
-      result = okEnvelope(data)
-    except CatchableError as e:
-      result = errEnvelope("internal", e.msg)
-
 proc consoleWork(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
     try:
@@ -431,22 +419,16 @@ proc registerShelfWorktreeMiscServices*() =
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 5_000),
   ])
-  bindBackgroundService("Agent", [
-    backgroundMethod("config", agentConfigWork,
-      params = [ParamDef(name: "args", typ: "string")],
-      resultType = "string", timeoutMs = 5_000),
-    backgroundMethod("start", agent.startWork,
+  bindBackgroundService("Term", [
+    backgroundMethod("start", terminal.startWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 0),
-    backgroundMethod("write", agent.writeWork,
+    backgroundMethod("write", terminal.writeWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 5_000),
-    backgroundMethod("stop", agent.stopWork,
+    backgroundMethod("stop", terminal.stopWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 5_000),
-    backgroundMethod("restore", agent.restoreWork,
-      params = [ParamDef(name: "args", typ: "string")],
-      resultType = "string", timeoutMs = 60_000),
   ])
   bindBackgroundService("External", [
     backgroundMethod("openTemp", openTempWork,

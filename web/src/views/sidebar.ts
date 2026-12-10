@@ -11,6 +11,7 @@ export interface SidebarOptions {
   selectedId: string;
   lastRefresh: number;
   rootPath?: string;
+  extraRootsCount?: number;
   gitAvailable?: boolean;
   repoFilter?: RepoFilter;
   repoSort?: RepoSort;
@@ -151,6 +152,7 @@ export const renderSidebar = ({
   selectedId,
   lastRefresh,
   rootPath = '',
+  extraRootsCount = 0,
   gitAvailable = true,
   repoFilter = 'all',
   repoSort = 'name',
@@ -243,19 +245,22 @@ export const renderSidebar = ({
       </div>`;
   }
   if (!repos.length) {
-    html += !rootPath
+    const hasWorkspace = Boolean(rootPath) || extraRootsCount > 0;
+    html += !hasWorkspace
       ? `
       <div class="repo-list-empty">
         ${icon('folder')}
         <div>尚未设置工作区根目录</div>
-        <div style="font-size:10.5px;color:var(--muted);line-height:1.5">选择一个存放代码仓库的文件夹，Knit 将自动发现其中的 Git 仓库。</div>
+        <div style="font-size:10.5px;color:var(--muted);line-height:1.5">选择一个存放代码仓库的文件夹，Knit 将自动发现其中的 Git 仓库；也可以直接添加已有仓库。</div>
         <button type="button" data-action="change-root">选择根目录</button>
+        <button type="button" data-action="add-root">添加目录 / 仓库</button>
       </div>`
       : `
       <div class="repo-list-empty">
         ${icon('folder')}
-        <div>当前根目录还没有发现 Git 仓库</div>
+        <div>当前工作区还没有发现 Git 仓库</div>
         <button type="button" data-action="change-root">选择根目录</button>
+        <button type="button" data-action="add-root">添加目录 / 仓库</button>
       </div>`;
   } else if (!visible.length && !matchedExcluded.length) {
     html +=

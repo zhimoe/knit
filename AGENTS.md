@@ -34,7 +34,7 @@
 
 **Nim**
 - 运行时按 `config.nims`：使用 `--mm:atomicArc --threads:on`（nimi v0.8.0 已采用无 GC 的 `SharedQueue`、CoW VFS 与独立流式通道，ARC 下完全稳定）。不引入其它新运行时特性。
-- 目录：`src/main.nim`（入口）、`src/knit/{env,types,store,logger,index,diff,merge,agent,events}.nim`，以及子模块目录 `src/knit/gitlib/`（FFI 与读加速）、`src/knit/git/`（CLI 运行器与读写子域）、`src/knit/services/`（按业务域拆分的后台 IPC 路由，`services.nim` 为门面）。详见 [src/knit/README.md](src/knit/README.md)。
+- 目录：`src/main.nim`（入口）、`src/knit/{env,types,store,logger,index,diff,merge,terminal,events}.nim`，以及子模块目录 `src/knit/gitlib/`（FFI 与读加速）、`src/knit/git/`（CLI 运行器与读写子域）、`src/knit/services/`（按业务域拆分的后台 IPC 路由，`services.nim` 为门面）。详见 [src/knit/README.md](src/knit/README.md)。
 - 公开 proc 带 `*` 与简短 `##` 文档注释；错误统一走 `errEnvelope(kind, message, hint)`。
 - FFI 到 libgit2 的 `importc` 绑定集中在 `src/knit/gitlib/ffi.nim`（由 `src/knit/gitlib.nim` 门面统一导出），业务层不允许直接 `importc`。
 - 每个模块有 `tests/test_<module>.nim`，用真实临时仓库做夹具（见 04-git-layer 的测试夹具）。

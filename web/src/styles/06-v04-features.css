@@ -37,6 +37,12 @@
   align-items: center;
   gap: 4px;
 }
+.sidebar-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
 .sidebar-add-btn {
   display: inline-flex;
   align-items: center;
@@ -52,6 +58,7 @@
   transition: all .12s ease;
 }
 .sidebar-add-btn .ic { width: 11px; height: 11px; }
+.sidebar-add-btn.icon-only { width: 21px; padding: 0; justify-content: center; }
 .sidebar-add-btn:hover {
   color: var(--accent-ink);
   border-color: var(--accent-border);

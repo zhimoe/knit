@@ -252,16 +252,15 @@ export interface CommitBoxOptions {
   noVerify?: boolean;
   draft: Draft | null;
   busy: boolean;
-  aiBusy: boolean;
 }
 
 export function renderCommitBox(opts: CommitBoxOptions): string {
-  const { repo, files, message, amend, allowNoVerify = false, noVerify = false, draft, busy, aiBusy } = opts;
+  const { repo, files, message, amend, allowNoVerify = false, noVerify = false, draft, busy } = opts;
   const staged = stagedFiles(files);
   const add = staged.reduce((s, f) => s + Math.max(0, f.additions), 0);
   const del = staged.reduce((s, f) => s + Math.max(0, f.deletions), 0);
   const firstLine = message.split('\n')[0] ?? '';
-  const canCommit = !busy && !aiBusy && Boolean(message.trim()) && (staged.length > 0 || amend);
+  const canCommit = !busy && Boolean(message.trim()) && (staged.length > 0 || amend);
 
   const targetHtml = staged.length
     ? `提交到 <b>${esc(repo.branch ?? 'detached')}</b><span class="sep">·</span>${staged.length} 个文件<span class="sep">·</span><span class="stats"><span class="plus">+${add}</span> <span class="minus">−${del}</span></span>`
@@ -313,11 +312,6 @@ export function renderCommitBox(opts: CommitBoxOptions): string {
           }
           <button class="msg-icon-btn" type="button" id="histBtn" data-pop="history" data-popover-trigger="1" title="最近提交信息历史">
             ${icon('history')}
-          </button>
-          <button class="ai-button ${aiBusy ? 'busy' : ''}" type="button" id="genBtn" data-act="genmsg" title="让 agent 分析暂存 diff 并生成提交信息" ${
-            aiBusy ? 'disabled' : ''
-          }>
-            ${icon('sparkles')} 生成
           </button>
         </div>
         <textarea id="msgBox" class="message-area" spellcheck="false" autocomplete="off"

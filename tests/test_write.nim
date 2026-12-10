@@ -3,7 +3,7 @@
 
 import std/[os, strutils, unittest]
 
-import ../src/knit/[agent, gitops]
+import ../src/knit/gitops
 import ./fixtures
 
 suite "stage / unstage":
@@ -112,19 +112,6 @@ suite "guardrails":
     let blocked = pushForceWithLease(repo, @[branch])
     check blocked.code != 0
     check "受保护分支" in blocked.error
-
-  test "read-only agent restore removes newly created files and restores edits":
-    let repo = makeRepo("guard-agent-restore")
-    discard writeAndCommit(repo, "a.txt", "clean\n", "init")
-    writeFile(repo / "keep-untracked.txt", "mine\n")
-    let snap = createStashSnapshot(repo, "before-agent")
-    writeFile(repo / "a.txt", "agent broke this\n")
-    writeFile(repo / "agent-junk.txt", "junk\n")
-    let res = restoreAfterReadOnly(repo, snap, @["keep-untracked.txt"])
-    check res.code == 0
-    check readFile(repo / "a.txt") == "clean\n"
-    check fileExists(repo / "keep-untracked.txt")
-    check not fileExists(repo / "agent-junk.txt")
 
 suite "daily branch & remote operations":
   test "create, checkout, merge (clean & conflict), delete, fetch, pull and discard untracked":

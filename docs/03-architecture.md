@@ -11,7 +11,7 @@
 │   ├─ gitlib/      ffi.nim (全部 importc) + read.nim + diff_blame.nim      │
 │   ├─ git/         runner + read_cli + write_cli + branch_remote + rebase  │
 │   ├─ services/    common + repo / log_diff / stage_commit / branch / ...  │
-│   └─ agent.nim    spawn pi/codex/shell、注入 prompt/skills、流式回收       │
+│   └─ terminal.nim 工作区 Shell、命令写入、流式输出回收                    │
 └───────────────▲───────────────────────────────────┬──────────────────────┘
                 │ bindBackgroundService (JSON, ≤256KB)│ push 事件（分块）
 ┌───────────────┴───────────────────────────────────▼──────────────────────┐
@@ -21,7 +21,7 @@
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-没有本地 HTTP 服务，没有额外进程（除用户配置的 agent 与 git CLI 子进程）。
+没有本地 HTTP 服务，没有额外进程（除内置终端 Shell 与 git CLI 子进程）。
 
 ## 2. 线程模型
 
@@ -53,7 +53,7 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 | `Knit.getState` | UI | — | `{root, exclusions, selectedRepoId, lastScanAt}` | — |
 | `Knit.setRoot` | UI | `{path}` | `{ok}` | — |
 | `Knit.setExclusions` | UI | `{globs[], repos[]}` | `{ok}` | — |
-| `Repo.scan` | 池 | `{root, globs[], depth=4}` | `{repos: Repo[], scanned, skipped, ms}` | 60 s |
+| `Repo.scan` | 池 | `{root, extraRoots[], globs[], depth=2}` | `{repos: Repo[], scanned, skipped, ms}` | 60 s |
 | `Repo.cached` | 池 | `{root}` | `{repos: Repo[]}`（index.json） | 5 s |
 | `Repo.status` | 池 | `{paths?: string[], reason}` | `{repos: RepoStat[], ms}` | 30 s |
 | `Repo.changes` | 池 | `{path}` | `{files: FileEntry[], ms}` | 30 s |
@@ -73,10 +73,9 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 | `Merge.state` | 池 | `{path, file}` | `MergeState` | 20 s |
 | `Merge.resolve` | 池 | `{path, file, resolved}` | `{ok}` | 20 s |
 | `Shelf.list/save/apply/drop/stat/import` | 池 | `{path, …}` | `ShelfItem[]` / `{ok}` / `{text}` | 20–120 s |
-| `Agent.start` | 池（0 超时） | `{path, sessionId, mode, skills[], rev?, agent?}` | `{sessionId, code}`（结束时） | — |
-| `Agent.write` | 池 | `{sessionId, chunk}` | `{ok}` | 5 s |
-| `Agent.stop` | 池 | `{sessionId}` | `{ok}` | 5 s |
-| `Agent.config` | 池 | `{}` | `AgentConfig` | 5 s |
+| `Term.start` | 池（0 超时） | `{path, sessionId}` | `{sessionId, code}`（结束时） | — |
+| `Term.write` | 池 | `{sessionId, chunk}` | `{ok}` | 5 s |
+| `Term.stop` | 池 | `{sessionId}` | `{ok}` | 5 s |
 | `Git.console` | 池 | `{}` | `{commands: ConsoleEntry[]}` | 5 s |
 | `Worktree.list` | 池 | `{path}` | `{worktrees: …}` | 10 s |
 | `Editor.openFile` | UI | `{path, line?}` | `{ok}` | — |
@@ -110,8 +109,8 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 |---|---|---|
 | `repo:changed` | `queuePageEvent` → `window.nimi.on("repo:changed", ...)` | watch 触发（内置忽略与 150 ms 去抖），前端 500 ms 合批 |
 | `git:command` | 同上，用于 Console 面板 | 每命令 1 条 |
-| `agent:output` | 同上，行级；100 ms 合批 | 流式 |
-| `agent:exit` | 同上 | 一次性 |
+| `term:output` | 同上，按换行 / 80 ms 合批 | 流式 |
+| `term:exit` | 同上 | 一次性 |
 
 离线夹具（`web/test/harness.html`）同时兼容 `window.nimi.on` 与 `window.knitEvent`。
 
@@ -121,7 +120,7 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 0 ms     窗口创建，加载 nimi://app/index.html
 20 ms    Knit.getState（UI 线程，读 state.json）
 40 ms    store 读 index.json → 立即渲染侧栏（带陈旧徽标：灰点）
-60 ms    Repo.scan（后台，深度 4；命中缓存 mtime 的目录跳过）
+60 ms    Repo.scan（后台，默认深度 2；命中缓存 mtime 的目录跳过）
           → 发现新仓库则逐条推送 repo:found，前端增量插入
 150 ms   Repo.status（8 路并行，先跑 selectedRepo，再跑其余）
 300 ms   列表全部为实时状态，状态栏更新「最后刷新」

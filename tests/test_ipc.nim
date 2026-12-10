@@ -65,6 +65,27 @@ suite "IPC: read path":
     let row = d["diff"]["hunks"][0]["rows"][1]
     check row{"t"}.getStr("") in ["add", "del", "ctx"]
 
+  test "cached hides an index built with a different scan depth":
+    setup()
+    let repo = makeRepo("ipc-cache-depth")
+    discard writeAndCommit(repo, "a.txt", "hi\n", "init")
+    # Settings default to depth 2; an index built at depth 4 is stale.
+    discard data("Repo.scan", %*{"root": repo.parentDir,
+      "excludeGlobs": @["node_modules"], "scanDepth": 4})
+    check data("Repo.cached", %*{"root": repo.parentDir}).len == 0
+    discard data("Repo.scan", %*{"root": repo.parentDir,
+      "excludeGlobs": @["node_modules"], "scanDepth": 2})
+    check data("Repo.cached", %*{"root": repo.parentDir}).len >= 1
+
+  test "scan includes a manually added repo root":
+    setup()
+    let repo = makeRepo("ipc-extra-root")
+    discard writeAndCommit(repo, "a.txt", "hi\n", "init")
+    let scan = data("Repo.scan", %*{"root": "", "extraRoots": [repo],
+      "excludeGlobs": @["node_modules"], "scanDepth": 2})
+    check scan{"repos"}.len == 1
+    check scan["repos"][0]{"name"}.getStr("") == "ipc-extra-root"
+
 suite "IPC: write path + cache refresh":
   test "changes → stage → commit → status":
     setup()
@@ -145,8 +166,8 @@ suite "IPC: merge":
     let unmerged = runGit(repo, ["diff", "--name-only", "--diff-filter=U"])
     check unmerged.output.strip().len == 0
 
-suite "IPC: console + agent config":
-  test "console ring returns commands and agents.json is created":
+suite "IPC: console":
+  test "console ring returns commands":
     setup()
     let repo = makeRepo("ipc-console")
     discard writeAndCommit(repo, "a.txt", "x\n", "init")
@@ -155,9 +176,23 @@ suite "IPC: console + agent config":
     check console{"commands"}.len >= 1
     check console["commands"][0]{"cmd"}.getStr("").startsWith("git ")
 
-    let config = data("Agent.config", %*{})
-    check config{"agents"}.len >= 1
-    check fileExists(config{"configPath"}.getStr(""))
+suite "IPC: terminal":
+  test "Term.start runs the configured shell in the repo":
+    setup()
+    let repo = makeRepo("ipc-term")
+    discard writeAndCommit(repo, "a.txt", "x\n", "init")
+    let dataDir = getTempDir() / "knit-ipc-data"
+    when defined(windows):
+      let shell = getEnv("COMSPEC", "cmd.exe")
+      let shellArgs = @["/d", "/q", "/c", "echo TERM_IPC_OK"]
+    else:
+      let shell = "/bin/sh"
+      let shellArgs = @["-c", "echo TERM_IPC_OK"]
+    writeFile(dataDir / "settings.json", $ %*{
+      "schemaVersion": 2,
+      "terminal": {"shell": shell, "args": shellArgs}})
+    let res = data("Term.start", %*{"path": repo, "sessionId": "term-ipc-test"})
+    check res{"code"}.getInt(-1) == 0
 
 suite "IPC: worktree + blame":
   test "Worktree.add/list/remove/prune and Blame.file work end-to-end":

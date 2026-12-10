@@ -2,7 +2,7 @@
 
 import { IpcError } from './api';
 import type { Tab } from './types';
-import { renderTerminalPanel } from './views/agent';
+import { renderTerminalPanel } from './views/terminal';
 import { renderBlamePanel } from './views/blame';
 import { renderBranchModal } from './views/branch';
 import {
@@ -177,7 +177,13 @@ export function renderModal(): void {
   }
   if (m.kind === 'root' && state.host) {
     const allGlobs = Array.from(new Set([...DEFAULT_GLOBS, ...state.host.excludeGlobs]));
-    root.innerHTML = renderRootModal(state.host.root, allGlobs, state.host.excludeGlobs, state.excluded);
+    root.innerHTML = renderRootModal(
+      state.host.root,
+      allGlobs,
+      state.host.excludeGlobs,
+      state.excluded,
+      state.host.extraRoots ?? [],
+    );
     return;
   }
   if (m.kind === 'merge' && state.merge) {
@@ -252,7 +258,6 @@ export function renderModal(): void {
       host: state.host,
       theme,
       saving: m.saving,
-      agentConfigPath: state.config?.configPath ?? '',
     });
     return;
   }
@@ -297,10 +302,23 @@ export function renderModal(): void {
 export function renderSidebarOnly(): void {
   const repo = selectedRepo();
   const rootPath = state.host?.root ?? '';
+  const extraRoots = state.host?.extraRoots ?? [];
   const rootNameEl = document.getElementById('rootName');
   const rootPathEl = document.getElementById('rootPath');
-  if (rootNameEl) rootNameEl.textContent = rootPath ? basenameOf(rootPath) : '选择工作区根目录';
-  if (rootPathEl) rootPathEl.textContent = rootPath ? shortPath(rootPath) : '尚未设置根目录，点击选择…';
+  if (rootNameEl) {
+    rootNameEl.textContent = rootPath
+      ? basenameOf(rootPath)
+      : extraRoots.length
+        ? `${extraRoots.length} 个附加目录`
+        : '选择工作区根目录';
+  }
+  if (rootPathEl) {
+    rootPathEl.textContent = rootPath
+      ? shortPath(rootPath)
+      : extraRoots.length
+        ? '未设置主根目录 · 点击管理附加目录'
+        : '尚未设置根目录，点击选择…';
+  }
 
   const side = renderSidebar({
     repos: state.repos,
@@ -310,6 +328,7 @@ export function renderSidebarOnly(): void {
     selectedId: repo?.id ?? '',
     lastRefresh: state.lastRefresh,
     rootPath,
+    extraRootsCount: extraRoots.length,
     gitAvailable: state.host?.gitAvailable !== false,
     repoFilter: state.repoFilter,
     repoSort: state.repoSort,
@@ -450,19 +469,23 @@ export function renderLogArea(): void {
   const repo = selectedRepo();
   const listEl = $('#commitList');
   if (!repo) {
-    const hasRoot = Boolean(state.host?.root);
-    $('#logRepoName').textContent = hasRoot ? '选择一个仓库' : '设置工作区根目录';
-    $('#logRepoPath').textContent = hasRoot
+    const hasWorkspace = Boolean(state.host?.root) || (state.host?.extraRoots?.length ?? 0) > 0;
+    $('#logRepoName').textContent = hasWorkspace ? '选择一个仓库' : '设置工作区根目录';
+    $('#logRepoPath').textContent = hasWorkspace
       ? `左侧列表点击一个仓库，或按 ${shortcut('P')} 搜索`
-      : '点击左侧「选择根目录」指向存放 Git 项目的文件夹';
+      : '点击左侧「选择根目录」指向存放 Git 项目的文件夹，或添加已有仓库';
     $('#logFilters').innerHTML = '';
     $('#logBanner').innerHTML =
       state.host?.gitAvailable === false
         ? `<div class="filter-banner"><span style="color:var(--red)">${icon('x')} 未检测到 Git，请先安装 Git for Windows（git-scm.com）并确保 git 在 PATH 中</span></div>`
         : '';
-    listEl.innerHTML = hasRoot
+    listEl.innerHTML = hasWorkspace
       ? `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>还没有选中仓库</strong><span>在左侧工作区选择一个仓库开始</span></div>`
-      : `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>欢迎使用 Knit</strong><span>先选择一个代码根目录，自动发现并管理其中的 Git 仓库</span><button class="btn primary" type="button" data-action="change-root" style="margin-top:8px">选择根目录</button></div>`;
+      : `<div class="empty-log"><span class="empty-icon">${icon('folder')}</span><strong>欢迎使用 Knit</strong><span>先选择一个代码根目录，自动发现并管理其中的 Git 仓库；也可以直接添加已有仓库</span>
+          <span style="display:inline-flex;gap:6px;margin-top:8px">
+            <button class="btn primary" type="button" data-action="change-root">选择根目录</button>
+            <button class="btn" type="button" data-action="add-root">${icon('plus')} 添加目录 / 仓库</button>
+          </span></div>`;
     $('#logFoot').innerHTML = '';
     $('#quickChanges').innerHTML = '';
     return;
@@ -613,7 +636,6 @@ export function renderChangesArea(): void {
       noVerify: state.noVerify,
       draft: state.draft,
       busy: state.busy === '提交中…',
-      aiBusy: state.agentOneShot === 'commit' && state.agentRunning,
     });
     if (wasFocused) {
       const nextMsg = document.getElementById('msgBox') as HTMLTextAreaElement | null;
@@ -697,16 +719,8 @@ export function renderTerminalOnly(focusInput = false): void {
     open: state.termOpen,
     repo: selectedRepo(),
     commit: currentCommit(),
-    changesCount: state.changes.length,
-    termTab: state.termTab,
-    mode: state.mode,
-    skills: state.skills,
-    config: state.config,
-    running: state.termTab === 'term' ? state.termSession !== null : state.agentRunning,
-    busy: state.agentBusy,
-    queuedPos: state.agentQueuedPos,
-    dirtyWarning: state.agentDirtyRecovery !== null && state.agentDirtyRecovery.path === state.selectedPath,
-    lines: state.agentLines,
+    running: state.termSession !== null,
+    lines: state.termLines,
   });
 
   terminal.className = rendered.className;

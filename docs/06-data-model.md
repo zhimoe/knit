@@ -5,8 +5,7 @@
 | 概念 | 规则 |
 |---|---|
 | `repoId` | 仓库绝对路径的 **sha1 前 12 位**（小写 hex），例：`a1b2c3d4e5f6`。Windows 路径先 `toLowerAscii` 再规范化（`\` → `/`） |
-| `handId` | `h` + 6 位随机 base36 |
-| `sessionId` | `<repoId>-<yyyyMMddHHmmss>-<4 位随机>` |
+| `handId` | `h` + 6 位随机 base36（Worktree 目录标识） |
 | `blobToken` | `b` + 8 位 base36 |
 
 前端所有 key（localStorage、DOM data 属性、请求参数）统一用 `repoId`，不传绝对路径。
@@ -125,18 +124,15 @@ interface ConsoleEntry { cmd: string; ms: number; ok: boolean; detail?: string; 
 
 ```
 %APPDATA%\knit\
-  settings.json          用户设置（schemaVersion, root, exclusions, editor, terminal, logLevel）
-  agents.json            agent/skills 配置（见 05）
+  settings.json          用户设置（schemaVersion, root, extraRoots, exclusions, editor, terminal, logLevel）
   state.json             窗口尺寸、上次选中仓库、drawer 高度
   index.json             仓库索引缓存（见 §5）
   logs\knit.log(.1..4)   滚动日志
   blobs\<token>.json     分块 diff，TTL 10 min
-  sessions\<sessionId>\  可选（默认关，用户勾选「保留会话」时把 .git/knit 下的会话复制过来）
 
 <repo>\.git\knit\
-  hand.json             {handId, agent, sessionId, createdAt, worktreePath}
+  hand.json             {handId, branch, createdAt, worktreePath}
   shelf\<id>.patch      待评审快照（标准 git patch，可 git apply）
-  session\<id>\         prompt.md / staged.patch / commit.patch / style.txt / meta.json
 ```
 
 **不要把任何 knit 数据写进工作区**（除用户主动创建的 worktree，且位于 `<root>/.knit/hands/`）。
@@ -145,9 +141,10 @@ interface ConsoleEntry { cmd: string; ms: number; ok: boolean; detail?: string; 
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "root": "C:/Users/zhimoe/code",
-  "scanDepth": 4,
+  "extraRoots": ["C:/Users/zhimoe/other-repo", "D:/work/themes"],
+  "scanDepth": 2,
   "excludeGlobs": ["node_modules", "target", ".venv", "vendor", ".git", "dist"],
   "excludeRepos": ["C:/Users/zhimoe/code/bak"],
   "selectedRepoId": "a1b2c3d4e5f6",
@@ -195,6 +192,9 @@ interface ConsoleEntry { cmd: string; ms: number; ok: boolean; detail?: string; 
 ## 7. 兼容与迁移
 
 - 所有 JSON 顶层 `schemaVersion`。读到更低版本 → 按迁移表逐级升级，写回。
+- `settings.json` v1 → v2：读取时把 `scanDepth` 的旧隐式默认值 4 迁移为 2；保留用户显式设置的其他值。
+  工作区 `root` 不迁移、不清空。迁移结果在下次保存设置时写回，不删除或改名旧文件。
+  v2 起首次启动不再自动选择 `~/code` 或主目录。
 - 读到更高版本 → 只读模式启动，横幅提示「配置来自更新版本」。
 - 迁移不得删除用户数据：旧文件改名为 `<name>.v<old>.bak`。
 

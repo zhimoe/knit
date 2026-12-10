@@ -1,7 +1,6 @@
 // Centralised application state, localStorage helpers, and pure state selectors.
 
 import type {
-  AgentConfig,
   BlameLine,
   Commit,
   CompareSelection,
@@ -12,7 +11,6 @@ import type {
   HostState,
   ImagePreview,
   MergeState,
-  Mode,
   RebaseCommit,
   RebaseState,
   ReflogEntry,
@@ -23,7 +21,7 @@ import type {
   Tab,
   WorktreeInfo,
 } from './types';
-import type { AgentLine } from './views/agent';
+import type { TermLine } from './views/terminal';
 import type { BranchModalTab } from './views/branch';
 import type { LogFilterState } from './views/log';
 import type { MergeChoice, MergeSegment } from './views/merge';
@@ -181,21 +179,9 @@ export interface AppState {
   modal: ActiveModal;
   popover: { key: string; anchor: HTMLElement; data?: string } | null;
   termOpen: boolean;
-  termTab: string;
-  mode: Mode;
-  skills: Record<string, boolean>;
-  config: AgentConfig | null;
-  agentLines: AgentLine[];
-  agentSession: string | null;
-  agentRunning: boolean;
-  agentBusy: boolean;
-  agentQueuedPos: number;
-  agentDirtyRecovery: { path: string; snapshotSha: string; preUntracked: string[] } | null;
-  agentOneShot: 'commit' | null;
-  agentOutputRaw: string;
-  agentDirtyBefore: number;
-  msgAtAgentStart: string;
   termSession: string | null;
+  termPartial: string;
+  termLines: TermLine[];
   pendingWrites: string[];
 }
 
@@ -294,21 +280,9 @@ export const state: AppState = {
   modal: null,
   popover: null,
   termOpen: false,
-  termTab: 'pi',
-  mode: 'read',
-  skills: { 'understanding-anything': true, 'commit-msg': true },
-  config: null,
-  agentLines: [],
-  agentSession: null,
-  agentRunning: false,
-  agentBusy: false,
-  agentQueuedPos: 0,
-  agentDirtyRecovery: null,
-  agentOneShot: null,
-  agentOutputRaw: '',
-  agentDirtyBefore: 0,
-  msgAtAgentStart: '',
   termSession: null,
+  termPartial: '',
+  termLines: [],
   pendingWrites: [],
 };
 

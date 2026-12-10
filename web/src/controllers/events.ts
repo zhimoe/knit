@@ -1,12 +1,12 @@
 // Global DOM event delegation (contextmenu, scroll, input, change, dblclick, click, keydown).
 
 import { api } from '../api';
-import type { Mode, RebaseAction, Tab } from '../types';
+import type { RebaseAction, Tab } from '../types';
 import { clearDraft, saveDraft, saveUi } from '../draft';
 import type { BranchModalTab } from '../views/branch';
 import { stagedFiles } from '../views/changes';
 import { hasConflictMarkers, type MergeChoice } from '../views/merge';
-import { renderCommandPalette, renderShelfStatPopover, renderSkillsPopover } from '../views/popover';
+import { renderCommandPalette, renderShelfStatPopover } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
 import { changeKey } from '../views/util';
 import { $, type AppState, currentCommit, currentCommitIndex, diffKey, lsSet, selectedRepo, state, visibleCommitList } from '../state';
@@ -38,10 +38,11 @@ import {
   openCommitDiff,
   openFullDiff,
   refreshAfterWrite,
+  removeExtraRoot,
   rescan,
   selectRepo,
   stepDiffFile,
-  stopAgent,
+  stopTerminal,
   switchTab,
 } from './loader';
 import {
@@ -95,7 +96,7 @@ import {
   runRebaseStart,
   saveSettingsFromModal,
 } from './modals-blame';
-import { sendTerminalInput, startAgentSession, startShellSession } from './agent-terminal';
+import { sendTerminalInput } from './terminal';
 import {
   handleDataAct,
   handleNamedAction,
@@ -505,6 +506,13 @@ export function bindEvents(): void {
       return;
     }
 
+    // Manually added roots (root modal)
+    const extraRootRemove = target.closest<HTMLElement>('[data-extra-root-remove]');
+    if (extraRootRemove?.dataset.extraRootRemove) {
+      void removeExtraRoot(extraRootRemove.dataset.extraRootRemove);
+      return;
+    }
+
     // Settings modal
     if (target.closest('#saveSettingsBtn')) {
       void saveSettingsFromModal();
@@ -746,17 +754,6 @@ export function bindEvents(): void {
       }
       closePopover();
       renderChangesArea();
-      return;
-    }
-    const skillRow = target.closest<HTMLElement>('[data-skill]');
-    if (skillRow) {
-      const id = skillRow.dataset.skill ?? '';
-      state.skills[id] = !state.skills[id];
-      if (state.popover?.key === 'pop-skills') {
-        const pop = document.querySelector('.popover');
-        if (pop) pop.innerHTML = renderSkillsPopover(state.config, state.skills);
-      }
-      renderTerminalOnly();
       return;
     }
     const cmdBtn = target.closest<HTMLElement>('[data-cmd]');
@@ -1117,38 +1114,12 @@ export function bindEvents(): void {
       return;
     }
 
-    // Terminal / Agent controls
-    const termTabBtn = target.closest<HTMLElement>('[data-termtab]');
-    if (termTabBtn?.dataset.termtab) {
-      state.termTab = termTabBtn.dataset.termtab as AppState['termTab'];
-      state.termOpen = true;
-      renderTerminalOnly(true);
-      if (state.termTab === 'term' && !state.termSession) void startShellSession();
-      return;
-    }
-    const modeBtn = target.closest<HTMLElement>('[data-mode]');
-    if (modeBtn?.dataset.mode) {
-      const nextMode = modeBtn.dataset.mode as Mode;
-      state.mode = nextMode;
-      state.termOpen = true;
-      void startAgentSession({ mode: nextMode });
-      return;
-    }
-    const applyCommitBtn = target.closest<HTMLElement>('[data-apply-commit]');
-    if (applyCommitBtn?.dataset.applyCommit) {
-      const text = decodeURIComponent(applyCommitBtn.dataset.applyCommit);
-      const repo = selectedRepo();
-      state.msg = text;
-      if (repo) {
-        saveDraft(repo.id, text);
-        state.draft = { text, ts: Date.now() };
-      }
-      void switchTab('changes').then(() => toast('已填入提交信息', 'success'));
-      return;
-    }
+    // Terminal controls
     if (target.closest('#termClear')) {
-      state.agentLines = [];
-      void stopAgent().then(() => renderTerminalOnly());
+      state.termLines = [];
+      state.termPartial = '';
+      state.pendingWrites = [];
+      void stopTerminal().then(() => renderTerminalOnly());
       return;
     }
 

@@ -2,10 +2,10 @@
 
 ## 1. 定位
 
-一句话：**knit 是一个「多仓库 + 多 agent」的 Git 控制台**，把并行 agent 产出的分支/worktree
-在一个窗口里看住、评审、织回主线。
+一句话：**knit 是一个多仓库 Git 控制台**，把多个仓库的分支、改动与 worktree
+在一个窗口里看住、评审、合并回主线。
 
-- 用户：单人为主（会同时跑 5–30 个仓库/agent 的开发者）
+- 用户：单人为主（会同时维护 5–30 个仓库的开发者）
 - 形态：Windows 桌面应用（exe ≈ 5–10 MB，系统 WebView2）
 - 与竞品的关系：**Log / diff / 合并抄 JetBrains，多仓库看板是差异点**
 
@@ -13,7 +13,7 @@
 |---|---|---|---|
 | 仓库数 | 1 个项目 | 1 个窗口 1 个仓库（多窗口） | **N 个仓库，一屏总览** |
 | diff 质量 | 行业标杆 | 极快 | 对齐 JetBrains |
-| agent 协作 | 无 | 无 | **worktree 即 hand，终端带 skills 注入** |
+| 内置终端 | 有 | 无 | **工作区级 Shell + 流式输出** |
 | 体积 | ~2 GB | ~30 MB | ~10 MB |
 
 ## 2. 用户场景（验收时逐条走）
@@ -38,10 +38,8 @@
 切到「本地改动」→ 输入框里是**上次为这个仓库写的草稿**（重启后仍在）→ 补两句 →
 勾掉不该提交的文件 → 提交。下次切回这个仓库，草稿还在。
 
-**S6 agent 读代码 / 写提交信息**
-点「✨ 用 agent 生成」→ 底部 Agent 抽屉进入 `--mode=commit`，注入 `commit-msg` skill，
-读 staged diff，吐 Conventional Commits 写回输入框。
-在某个提交上点「在 Agent 中分析」→ `--mode=read` + `understanding-anything`，agent 先读架构文档再答。
+**S6 内置终端**
+`⌃J` 展开底部终端 → 自动在选中仓库的工作区启动 Shell → 输入 `git status` / `git log` → 输出实时流式显示。
 
 **S7 冲突**
 「本地改动」里冲突文件显示「解决冲突」→ 三栏合并（Yours / Result / Theirs）→
@@ -57,23 +55,23 @@
 - 本地改动：文件勾选、逐块 stage、提交信息草稿记忆、amend、提交、提交并推送
 - 打开此版本（外部编辑器）、历史（路径过滤）
 - 三栏合并 + 自动解决简单冲突
-- Agent 抽屉：模式、skills、注入、spawn、流式输出（分块）
+- 内置终端：工作区 Shell、命令输入、流式输出（管道模式）
 
 ### P1 应该
 - rebase -i 对话框（JetBrains 同款表格 + 拖拽重排）
 - cherry-pick 多选、revert、reset、stash/shelf、patch 创建与应用（`--3way`）
 - blame（按提交着色、`-M -C`）
-- worktree 管理（= hand），多 agent 看板
+- worktree 管理
 - 安装器、签名、自动更新
 - 命令行 `knit`（同一套 core 的薄壳）
 
 ### P2 可选
-- AI 提交信息历史、PR 描述草稿、冲突语义解释
+- PR 描述草稿、冲突语义解释
 - CI 状态、commit 图形搜索、大 diff 虚拟化优化
 - 多窗口 / 跨仓库批量提交
 
 ### 非目标（明确不做）
-- ❌ 内置代码编辑器（diff 只读，改代码交给外部 IDE / agent）
+- ❌ 内置代码编辑器（diff 只读，改代码交给外部 IDE）
 - ❌ 内置 merge 算法实现（用 libgit2/CLI 的 3-way）
 - ❌ 托管服务端 / 账号体系 / 团队协作后端
 - ❌ macOS/Linux 的完整验收（代码可编译，验收只做 Windows）
@@ -96,7 +94,7 @@
 
 - 全本地，无遥测，无网络请求（除 git 自身的 remote 操作）。
 - API key / token 不落 knit 配置；凭据交给 git 的 credential helper（Windows 上是 GCM）。
-- Agent 会话内容只存在内存 + `.git/knit/session/<id>/`（用户可关）。
+- 终端输出只存在内存与页面消息列表，不落盘。
 
 ## 6. 验收总则
 

@@ -22,6 +22,11 @@ proc isRepoDir*(dir: string): bool =
   ## A repo has `.git` as a directory (normal) or a file (worktree/submodule).
   dirExists(dir / ".git") or fileExists(dir / ".git")
 
+proc repoEntry*(path: string): Repo =
+  ## Minimal entry before `Repo.status` fills branch/dirty fields.
+  Repo(id: repoId(path), name: path.lastPathPart, path: normalizePath(path),
+       ahead: -1, behind: -1, lang: detectRepoLang(path))
+
 proc skippedName(name: string, globs: seq[string]): bool =
   if name.len == 0:
     return true
@@ -52,7 +57,10 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
               prevReposByParent: Table[string, seq[Repo]],
               useCache: bool,
               res: var ScanResult) =
-  if depth < 0 or not dirExists(dir):
+  ## `depth` is the deepest directory level inspected, root = level 0.
+  ## A repo is discovered when its parent is inspected, so depth 2 covers
+  ## both `<root>/<repo>` (level 1) and `<root>/<lang>/<repo>` (level 2).
+  if depth < 1 or not dirExists(dir):
     return
   let normDir = normalizePath(dir)
   let mtime = dirMtimeMs(dir)
@@ -88,8 +96,9 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
             lang: detectRepoLang(sub))
         else:
           keptSubdirs.add sub
-          scanInto(sub, depth - 1, globs, prevMtimes, prevSubdirs,
-                   prevReposByParent, useCache, res)
+          if depth > 1:
+            scanInto(sub, depth - 1, globs, prevMtimes, prevSubdirs,
+                     prevReposByParent, useCache, res)
       res.dirSubdirs[normDir] = keptSubdirs
       return
 
@@ -123,8 +132,9 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
       continue
     let normChild = normalizePath(child)
     subdirs.add normChild
-    scanInto(child, depth - 1, globs, prevMtimes, prevSubdirs,
-             prevReposByParent, useCache, res)
+    if depth > 1:
+      scanInto(child, depth - 1, globs, prevMtimes, prevSubdirs,
+               prevReposByParent, useCache, res)
   res.dirSubdirs[normDir] = subdirs
 
 proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
@@ -186,9 +196,62 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
   result.repos.sort(proc(a, b: Repo): int = cmp(a.path, b.path))
   result.ms = (getMonoTime() - start).inMilliseconds
 
-proc scan*(root: string, excludeGlobs: seq[string], depth = 4): ScanResult =
+proc scan*(root: string, excludeGlobs: seq[string], depth = 2): ScanResult =
   let empty = IndexCache()
   scanIncremental(root, excludeGlobs, depth, empty)
+
+proc scanWorkspace*(root: string, extraRoots: seq[string],
+                    excludeGlobs: seq[string], depth: int,
+                    prev: IndexCache): ScanResult =
+  ## Scan the primary root incrementally, then merge manually added roots.
+  ## An added path that is itself a repo contributes only that repo; any other
+  ## path is scanned with the same depth/exclusions. Results are deduped by
+  ## normalized path, so added roots nested in the main root are safe.
+  ##
+  ## Extra roots are rescanned in full because their dirMtimes are not part of
+  ## the main index cache; depth is small (default 2), so this stays cheap.
+  let start = getMonoTime()
+  var seen: Table[string, bool]
+  var main = ScanResult()
+  if root.len > 0 and dirExists(root):
+    main = scanIncremental(root, excludeGlobs, depth, prev)
+  result.scanned = main.scanned
+  result.skipped = main.skipped
+  result.reusedDirs = main.reusedDirs
+  result.dirMtimes = main.dirMtimes
+  result.dirSubdirs = main.dirSubdirs
+  for repo in main.repos:
+    seen[pathKey(repo.path)] = true
+    result.repos.add repo
+
+  for extra in extraRoots:
+    let normExtra = normalizePath(extra.strip())
+    if normExtra.len == 0:
+      continue
+    if not dirExists(normExtra):
+      inc result.skipped
+      continue
+    if root.len > 0 and pathKey(normExtra) == pathKey(root):
+      continue
+    if isRepoDir(normExtra):
+      let key = pathKey(normExtra)
+      if not seen.hasKey(key):
+        seen[key] = true
+        result.repos.add repoEntry(normExtra)
+        inc result.scanned
+      continue
+    let scanned = scanIncremental(normExtra, excludeGlobs, depth, IndexCache())
+    result.scanned += scanned.scanned
+    result.skipped += scanned.skipped
+    result.reusedDirs += scanned.reusedDirs
+    for repo in scanned.repos:
+      let key = pathKey(repo.path)
+      if not seen.hasKey(key):
+        seen[key] = true
+        result.repos.add repo
+
+  result.repos.sort(proc(a, b: Repo): int = cmp(a.path, b.path))
+  result.ms = (getMonoTime() - start).inMilliseconds
 
 proc withStatus*(repos: seq[Repo]): seq[Repo] =
   ## Fill branch/head/dirty for each repo (in-process via libgit2 when linked).

@@ -1,4 +1,4 @@
-import type { AgentConfig, Commit, FileEntry, Repo } from '../types';
+import type { Commit, FileEntry, Repo } from '../types';
 import { basenameOf, icon, shortPath } from './icons';
 import { esc, shortcut } from './util';
 
@@ -7,6 +7,7 @@ export const renderRootModal = (
   allGlobs: string[],
   activeGlobs: string[],
   excluded: string[],
+  extraRoots: string[] = [],
 ): string => `
   <div class="modal-backdrop" data-modal-backdrop="1">
     <div class="modal" role="dialog" aria-modal="true" aria-label="工作区根目录与排除规则">
@@ -25,6 +26,25 @@ export const renderRootModal = (
             <button class="btn" type="button" data-act="pickroot">浏览…</button>
           </div>
           <div class="field-hint">修改后会自动重新扫描仓库并更新增量索引。</div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">附加目录 / 仓库（${extraRoots.length}）</span>
+          ${
+            extraRoots.length
+              ? `<div class="exclude-chips">
+                  ${extraRoots
+                    .map(
+                      (path) => `<span class="exclude-chip" title="${esc(path)}">${esc(basenameOf(path))}
+                        <button type="button" data-extra-root-remove="${esc(path)}" title="移除 ${esc(path)}">${icon('x')}</button></span>`,
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="field-hint">补扫主根目录之外或更深层的仓库：选择仓库本身，或选择包含仓库的目录。</div>`
+          }
+          <div class="field-row" style="margin-top:6px">
+            <button class="btn" type="button" data-act="add-extraroot">${icon('plus')} 添加目录 / 仓库…</button>
+          </div>
         </div>
 
         <div class="field-group">
@@ -239,45 +259,6 @@ export const renderHistoryPopover = (history: string[]): string => `
     }
   </div>`;
 
-export const renderSkillsPopover = (
-  config: AgentConfig | null,
-  skills: Record<string, boolean>,
-): string => {
-  const list = config?.skills.length
-    ? config.skills
-    : [
-        { id: 'understanding-anything', label: '读代码', path: '先读文档再按调用链分析' },
-        { id: 'commit-msg', label: '提交信息', path: '按 diff 与 Conventional Commits 生成提交信息' },
-        { id: 'repo-map', label: '仓库地图', path: '构建核心模块依赖关系' },
-        { id: 'changelog', label: '变更日志', path: '生成版本发布说明' },
-      ];
-  return `
-    <div class="pop-head">
-      <span class="pop-title">Agent Skills 配置</span>
-      <span class="pop-sub">按需注入</span>
-    </div>
-    <div class="skills-pop-body">
-      <div class="skills-group-title">可用 Skills</div>
-      ${list
-        .map((s) => {
-          const on = Boolean(skills[s.id]);
-          return `
-            <div class="skill-row" data-skill="${esc(s.id)}">
-              <div class="skill-row-main">
-                <div class="skill-row-name">${esc(s.id)} <span class="skill-badge">${esc(s.label)}</span></div>
-                <div class="skill-row-desc">${esc(s.path)}</div>
-              </div>
-              <span class="switch ${on ? 'on' : ''}"></span>
-            </div>`;
-        })
-        .join('')}
-    </div>
-    <div class="pop-foot" style="justify-content:space-between">
-      <button class="foot-btn" type="button" data-act="open-agents-config">${icon('edit')} 编辑 agents.json</button>
-      <button class="foot-btn" type="button" data-act="reload-agent-config">${icon('refresh')} 刷新</button>
-    </div>`;
-};
-
 export const renderCommandPalette = (
   repo: Repo | null,
   isProtected: boolean,
@@ -318,6 +299,10 @@ export const renderCommandPalette = (
     <button class="filter-option" type="button" data-cmd="reflog">
       <span class="branch-ico">${icon('undo')}</span>
       <span class="filter-option-main"><span>Reflog 历史与安全撤销…</span><span class="filter-option-sub">git reflog / 一键回退误操作</span></span>
+    </button>
+    <button class="filter-option" type="button" data-cmd="add-root">
+      <span class="branch-ico">${icon('folder-plus')}</span>
+      <span class="filter-option-main"><span>添加本地目录 / 仓库…</span><span class="filter-option-sub">补扫主根目录之外或更深层的仓库</span></span>
     </button>
     <button class="filter-option" type="button" data-cmd="new-repo">
       <span class="branch-ico">${icon('plus')}</span>

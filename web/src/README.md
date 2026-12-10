@@ -8,7 +8,7 @@ Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-proto
    - `nimi-runtime.ts`, `nimi-generated.ts`, `api.ts`: Nimi IPC bridge, streaming/cancellation (`AbortSignal`), chunked diff reassembly (`/blobs/<token>.json`), and real-time `window.nimi.on` event bridge.
    - `types.ts`: Wire TypeScript interfaces mirroring `src/knit/types.nim`.
    - `draft.ts`, `graph.ts`, `shell.ts`: Per-repo commit draft/UI `localStorage` helpers, Bezier commit lane layout, and static shell mount.
-   - `views/*.ts`: Pure HTML template renderers per UI surface (`sidebar`, `log`, `details`, `diff`, `fulldiff`, `changes`, `merge`, `branch`, `rebase`, `worktree`, `blame`, `reflog`, `repo-modal`, `settings`, `shelf`, `console`, `agent`, `popover`, `contextmenu`, `icons`, `util`).
+   - `views/*.ts`: Pure HTML template renderers per UI surface (`sidebar`, `log`, `details`, `diff`, `fulldiff`, `changes`, `merge`, `branch`, `rebase`, `worktree`, `blame`, `reflog`, `repo-modal`, `settings`, `shelf`, `console`, `terminal`, `popover`, `contextmenu`, `icons`, `util`).
 
 2. **State, Feedback, Layout & Region Orchestration**
    - `state.ts`: `AppState` store, `localStorage` wrappers, abort/token guards, and pure state selectors.
@@ -21,7 +21,7 @@ Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-proto
    - `stage-merge.ts`: File/hunk/line staging & discarding, commit submission, and 3-pane / binary conflict resolution.
    - `branch-remote.ts`: Fetch/pull/push, branch/tag/remote modals, multi-commit range compare, and batch cherry-pick.
    - `modals-blame.ts`: Settings, Reflog, Clone/Init, interactive Rebase, Worktrees, and segmented Blame.
-   - `agent-terminal.ts`: Agent/shell drawer sessions and real-time host event listeners.
+   - `terminal.ts`: Built-in terminal drawer sessions and real-time host event listeners.
    - `actions.ts` & `events.ts`: Context menus, command palette actions, `data-action` / `data-act` handlers, and global DOM/keyboard event delegation.
 
 4. **Entrypoint & Cascade-Ordered Styles**

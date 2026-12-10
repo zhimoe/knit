@@ -5,7 +5,7 @@ import type { FileEntry, Tab } from '../types';
 import { loadDraft, loadUi } from '../draft';
 import { renderLogBanner } from '../views/log';
 import { visibleRepos } from '../views/sidebar';
-import { changeKey } from '../views/util';
+import { baseName, changeKey } from '../views/util';
 import {
   $,
   currentCommit,
@@ -35,16 +35,12 @@ import {
   report,
 } from '../render';
 
-export async function stopAgent(): Promise<void> {
-  const active = [state.agentSession, state.termSession].filter(Boolean) as string[];
-  state.agentSession = null;
+export async function stopTerminal(): Promise<void> {
+  const active = state.termSession;
   state.termSession = null;
-  state.agentRunning = false;
-  state.agentBusy = false;
-  state.agentQueuedPos = 0;
-  state.agentOneShot = null;
-  for (const id of active) {
-    await api.agentStop(id).catch(() => undefined);
+  state.termPartial = '';
+  if (active) {
+    await api.termStop(active).catch(() => undefined);
   }
 }
 
@@ -120,13 +116,13 @@ export async function selectRepo(path: string): Promise<void> {
   state.worktree = null;
   state.blame = null;
   state.modal = null;
-  await stopAgent();
+  await stopTerminal();
   state.amend = false;
   state.noVerify = false;
-  state.agentLines = [];
-  state.agentRunning = false;
-  state.agentSession = null;
+  state.termLines = [];
   state.termSession = null;
+  state.pendingWrites = [];
+  state.termPartial = '';
   closePopover();
   renderModal();
 
@@ -427,11 +423,13 @@ export async function refreshAfterWrite(reloadLog = true): Promise<void> {
 
 export async function rescan(): Promise<void> {
   if (!state.host) return;
-  if (!state.host.root) {
+  const extraRoots = state.host.extraRoots ?? [];
+  if (!state.host.root && !extraRoots.length) {
     state.repos = [];
     state.selectedPath = '';
+    state.busy = null;
     render();
-    toast('请先选择工作区根目录');
+    toast('工作区为空：请选择根目录或添加仓库');
     return;
   }
   const previous = state.selectedPath;
@@ -440,6 +438,7 @@ export async function rescan(): Promise<void> {
   try {
     const scan = await api.scan({
       root: state.host.root,
+      extraRoots,
       excludeGlobs: state.host.excludeGlobs,
       scanDepth: state.host.scanDepth,
     });
@@ -463,6 +462,86 @@ export async function rescan(): Promise<void> {
   }
   if (state.selectedPath && (state.selectedPath !== previous || !state.commits.length)) {
     void selectRepo(state.selectedPath);
+  }
+}
+
+
+// --- manually added roots ------------------------------------------------
+
+const normKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+const isSameOrUnder = (child: string, parent: string): boolean => {
+  const c = normKey(child);
+  const p = normKey(parent);
+  return c === p || c.startsWith(`${p}/`);
+};
+
+export async function addExtraRoot(): Promise<void> {
+  const host = state.host;
+  if (!host) return;
+  let picked = '';
+  try {
+    picked = await api.pickExtraRoot();
+  } catch (error) {
+    report(error);
+    return;
+  }
+  if (!picked) return;
+  const key = normKey(picked);
+  if (host.root && normKey(host.root) === key) {
+    toast('该目录已是工作区根目录');
+    return;
+  }
+  const current = host.extraRoots ?? [];
+  if (current.some((path) => normKey(path) === key)) {
+    toast('该目录已添加');
+    return;
+  }
+  try {
+    const extraRoots = [...current, picked];
+    const saved = await api.saveSettings({ extraRoots });
+    if (!saved.ok) throw new Error(saved.error || '添加目录失败');
+    const next = saved.state ?? { ...host, extraRoots };
+    state.host = next;
+
+    // Adding a repo that was previously excluded should make it visible again.
+    const excluded = next.excludeRepos ?? [];
+    const kept = excluded.filter((path) => !isSameOrUnder(path, picked));
+    if (kept.length !== excluded.length) {
+      const res = await api.setExclusions(next.excludeGlobs, kept).catch(() => null);
+      if (res?.ok) {
+        next.excludeRepos = kept;
+        state.excluded = kept;
+      }
+    }
+
+    await rescan();
+    const added =
+      state.repos.find((repo) => normKey(repo.path) === key) ??
+      state.repos.find((repo) => normKey(repo.path).startsWith(`${key}/`));
+    if (added) {
+      await selectRepo(added.path);
+      toast(`已添加仓库：${added.name}`, 'success');
+    } else {
+      toast(`已添加：${baseName(picked)}（未发现 Git 仓库）`);
+    }
+  } catch (error) {
+    report(error);
+  }
+}
+
+export async function removeExtraRoot(path: string): Promise<void> {
+  const host = state.host;
+  if (!host) return;
+  const key = normKey(path);
+  const extraRoots = (host.extraRoots ?? []).filter((root) => normKey(root) !== key);
+  try {
+    const saved = await api.saveSettings({ extraRoots });
+    if (!saved.ok) throw new Error(saved.error || '移除目录失败');
+    state.host = saved.state ?? { ...host, extraRoots };
+    await rescan();
+    toast('已移除附加目录', 'success');
+  } catch (error) {
+    report(error);
   }
 }
 

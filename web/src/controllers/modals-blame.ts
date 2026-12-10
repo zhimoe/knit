@@ -28,6 +28,8 @@ export function openSettingsModal(): void {
 export async function saveSettingsFromModal(): Promise<void> {
   if (!state.host) return;
   const prevRoot = state.host.root;
+  const prevDepth = state.host.scanDepth;
+  const prevGlobs = state.host.excludeGlobs;
   const root = (document.getElementById('setRoot') as HTMLInputElement | null)?.value.trim() || prevRoot;
   const depthRaw = Number((document.getElementById('setDepth') as HTMLInputElement | null)?.value ?? state.host.scanDepth);
   const scanDepth = Math.max(1, Math.min(8, Number.isFinite(depthRaw) ? depthRaw : state.host.scanDepth));
@@ -89,7 +91,8 @@ export async function saveSettingsFromModal(): Promise<void> {
     applyTheme(theme);
     closeModal();
     toast('设置已保存', 'success');
-    if (root !== prevRoot) {
+    const globsChanged = excludeGlobs.join('\u0000') !== prevGlobs.join('\u0000');
+    if (root !== prevRoot || scanDepth !== prevDepth || globsChanged) {
       await rescan();
     } else {
       render();

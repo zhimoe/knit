@@ -208,9 +208,6 @@ export function renderDetails(opts: DetailsOptions): string {
           <button class="action-btn" type="button" data-action="open-terminal-at-commit">
             ${icon('terminal')} 终端
           </button>
-          <button class="action-btn soft" type="button" data-act="agent">
-            ${icon('sparkles')} AI 分析
-          </button>
           <button class="action-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">
             ${icon('expand')} 全页 diff
           </button>

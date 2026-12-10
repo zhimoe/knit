@@ -2,9 +2,9 @@
 
 # knit
 
-**A fast, lightweight multi-repo & multi-agent Git desktop workbench.**
+**A fast, lightweight multi-repo Git desktop workbench.**
 
-*Point to one workspace root — monitor every repository, review diffs, resolve conflicts, manage branches & worktrees, and collaborate with coding agents in a single native window.*
+*Point to one workspace root — monitor every repository, review diffs, resolve conflicts, manage branches & worktrees, and run a built-in terminal in a single native window.*
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS-5b8cff?style=flat-square)](#windows-免安装构建)
 [![Host](https://img.shields.io/badge/host-Nim%20%2B%20nimi%20(WebView2)-e0a35c?style=flat-square)](#架构与设计)
@@ -21,14 +21,14 @@
 
 ## 为什么做 knit？
 
-当你在本机同时维护 5–30 个仓库，或者让多个 AI coding agent 在不同分支 / worktree 上并行干活时，传统单仓 Git 客户端需要反复切窗口，而重型 IDE 启动慢、内存占用高。
+当你在本机同时维护 5–30 个仓库时，传统单仓 Git 客户端需要反复切窗口，而重型 IDE 启动慢、内存占用高。
 
-**knit** 用 **Nim + [nimi](https://github.com/zhimoe/nimi)（WebView2）** 作为原生宿主，**纯 TypeScript + 手写 DOM** 绘制界面（零 Electron、零 React、零运行时框架负担），把 JetBrains 级别的 Log / Diff / 合并体验和多仓库、多 Agent 协作收进一个 ~1.6 MB 的轻量客户端里。
+**knit** 用 **Nim + [nimi](https://github.com/zhimoe/nimi)（WebView2）** 作为原生宿主，**纯 TypeScript + 手写 DOM** 绘制界面（零 Electron、零 React、零运行时框架负担），把 JetBrains 级别的 Log / Diff / 合并体验和多仓库总览收进一个 ~1.6 MB 的轻量客户端里。
 
 ## 核心特性
 
 ### 1. 多仓库总览工作区
-- **根目录自动发现**：选定工作区根目录后自动扫描所有子仓库，增量缓存 `dirMtimes`，支持按目录名规则或单个仓库排除/恢复。
+- **根目录自动发现 + 手工追加**：选定工作区根目录后自动扫描所有子仓库，增量缓存 `dirMtimes`，支持按目录名规则或单个仓库排除/恢复；主根目录之外或更深层的仓库可手工添加目录/仓库补扫。
 - **实时状态监控**：文件监视 + 8 路并发状态刷新，侧栏一眼看清语言标识、当前分支、领先/落后提交数、未提交改动与冲突数。
 - **可折叠侧栏与全套可拖拽面板**：侧栏、Log/详情、文件树/Diff、Changes 文件树、底部终端全部支持拖拽调宽/调高（双击重置，状态自动记忆）。
 
@@ -65,11 +65,10 @@
 - **远端同步、Clone/Init 与仓库管理**：顶栏 `Fetch --all --prune`、`Pull`（含 `↓N` 落后角标）、`Push`（含 `↑N` 领先角标）、`Pull --rebase`；侧栏一键 **Clone 远端仓库 / `git init` 新建仓库**；统一三标签弹窗管理 **分支 / Tags / Remotes**。
 - **可编辑三栏合并器**：`Yours / Result / Theirs` 三栏比例同步滚动，支持「自动解决 / 全部左边 / 全部右边」、逐块点选与自由编辑 Result（实时检测残留冲突标记）；二进制冲突提供一键保留 `Yours / Theirs`。
 - **Reflog 浏览器与交互式变基（Rebase -i）**：内置 `git reflog` 浏览器，误操作后可一键 `Soft / Mixed / Hard` 安全回退；`Rebase -i` 支持拖拽重排与 `pick / reword / squash / fixup / edit / drop`，遇冲突展示「继续 / 跳过 / 中止」横幅。
-- **可视化设置、Blame、Worktree / Hand、Shelf、Console 与安全护栏**：内置图形化设置弹窗（根目录、扫描深度、排除规则、编辑器、终端、受保护分支与危险操作确认）；逐行着色 `Blame`（`-M -C`）、独立目录 `Worktree`、Shelf 补丁箱、500 条环形 Git 耗时控制台，以及 `reset --hard` / 丢弃前自动快照保护。
+- **可视化设置、Blame、Worktree、Shelf、Console 与安全护栏**：内置图形化设置弹窗（根目录、扫描深度、排除规则、编辑器、终端、受保护分支与危险操作确认）；逐行着色 `Blame`（`-M -C`）、独立目录 `Worktree`、Shelf 补丁箱、500 条环形 Git 耗时控制台，以及 `reset --hard` / 丢弃前自动快照保护。
 
-### 4. 内置终端与 Agent 协作抽屉
-- 底部默认折叠为 38 px 精致页签条（`⌃J` / `Ctrl+J` 切换），内置 **终端 / Codex / Pi** 会话。
-- 支持 `读代码 / 提交 / 审查` 模式与按需 Skills 注入，一键根据暂存区 diff 生成提交信息或分析指定 Commit；只读会话自动做工作区快照护栏，若意外变脏支持一键恢复。
+### 4. 内置终端
+- 底部默认折叠为 38 px 精致页签条（`⌃J` / `Ctrl+J` 切换），在选中仓库的工作区启动系统 Shell，命令与输出实时流式显示（管道模式，无 PTY）。
 
 ---
 
@@ -96,7 +95,7 @@
 - [docs/01-product.md](docs/01-product.md) — 产品范围、用户场景与性能预算
 - [docs/03-architecture.md](docs/03-architecture.md) — 宿主架构、线程模型与 IPC 契约
 - [docs/04-git-layer.md](docs/04-git-layer.md) — Git 读写分工、命令与安全护栏
-- [docs/05-agent.md](docs/05-agent.md) — Agent 抽屉、模式与 Skills 注入
+- [docs/05-terminal.md](docs/05-terminal.md) — 内置终端、Shell 配置与流式输出
 - [docs/06-data-model.md](docs/06-data-model.md) — Wire 类型协议与本地数据目录
 
 ---
@@ -155,7 +154,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 | `⌘P` / `Ctrl+P` | 聚焦并搜索仓库（收起侧栏时自动展开） |
 | `⌘K` / `Ctrl+K` | 打开命令面板（分支 / Fetch / Pull / Rebase / Reset / Worktree / Force Push） |
 | `⌘1` – `⌘4` / `Ctrl+1` – `4` | 切换 `Log` / `Changes` / `Console` / `Shelf` 视图 |
-| `⌃J` / `Ctrl+J` | 展开 / 收起底部终端与 Agent 面板 |
+| `⌃J` / `Ctrl+J` | 展开 / 收起底部终端 |
 | `⌘↵` / `Ctrl+↵` | 在提交框中执行提交 |
 | `↑` / `↓` | 在 Log 提交列表中上下导航 |
 | `←` / `→` | 在全页面 Diff 中切换上 / 下一个文件 |

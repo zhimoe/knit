@@ -11,7 +11,7 @@
 | 1.1 | `Shell.pickRoot` 在 Windows 报错 `HRESULT 0x80070057`（`E_INVALIDARG`） | `settings.root` 内部规范化为 `/`（如 `C:/Users/...`），而 Win32 `SHCreateItemFromParsingName` 严格要求 `\` 反斜杠；且无效 `defaultPath` 直接中止了对话框 | 传入 Win32 API 前转为原生路径（`replace('/', '\\')`，`C:` 补 `\`）；`SHCreateItemFromParsingName`/`SetFolder` 失败时降级跳过而非 `goto done`；`directory = true` 时不设文件名 | `nimi/platform/windows/dialogs.{nim,c}`、`src/main.nim` |
 | 1.2 | Windows 文件对话框报 `File filters must be extensions` | 传入 `@["*.patch", "*.diff"]` 含 `*` 被 Windows 过滤器校验拒绝 | 统一传纯扩展名 `@["patch", "diff"]`，并在 `nimi` 侧剥离前导 `*.` | `src/main.nim`、`nimi/platform/windows/dialogs.nim` |
 | 1.3 | Windows 含空格/中文/`#`/`%` 路径无法在资源管理器定位或打开 | `explorer.exe` 将单个参数 `"/select,C:\My Dir\a"` 错误加引号；`rundll32 url.dll,FileProtocolHandler` 走 ANSI 且按 URL 解析会截断 `#`/`%` | 统一改用 Win32 `ShellExecuteW`（`explorer.exe` 参数为 `/select,"<winPath>"`） | `nimi/core/shell.nim` |
-| 1.4 | Windows 下 `.cmd`/`.bat`（如 `code.cmd`、`codex.cmd`、`claude.cmd`）启动失败或含空格路径被截断 | `CreateProcessW` 不能直接执行 `.cmd`/`.bat`；直接用 `cmd /c` 传多段带引号参数时，`cmd.exe` 会剥掉首尾引号导致 `'C:\Users\Alice' is not recognized` | 检测 `.cmd`/`.bat` 后使用 `COMSPEC /d /s /c "\"<exe>\" \"<arg1>\" ..."` 配合 `poEvalCommand` 启动 | `nimi/core/shell.nim`、`src/knit/agent.nim` |
+| 1.4 | Windows 下 `.cmd`/`.bat`（如 `code.cmd`）启动失败或含空格路径被截断 | `CreateProcessW` 不能直接执行 `.cmd`/`.bat`；直接用 `cmd /c` 传多段带引号参数时，`cmd.exe` 会剥掉首尾引号导致 `'C:\Users\Alice' is not recognized` | 检测 `.cmd`/`.bat` 后使用 `COMSPEC /d /s /c "\"<exe>\" \"<arg1>\" ..."` 配合 `poEvalCommand` 启动 | `nimi/core/shell.nim`、`src/knit/terminal.nim` |
 | 1.5 | COM `RPC_E_CHANGED_MODE` 失败或弹窗落到主窗口后面 | 线程已以 MTA 初始化 COM 时 `CoInitializeEx` 返回 `RPC_E_CHANGED_MODE`；`GetActiveWindow()` 可能是子句柄或 `NULL` | 仅在 `SUCCEEDED(coHr)` 时调用 `CoUninitialize()`，放行 `RPC_E_CHANGED_MODE`；父句柄取 `GetAncestor(GetActiveWindow(), GA_ROOT)` | `nimi/platform/windows/dialogs.c` |
 | 1.6 | `KNIT_DEV=1` 监视 `web/dist` 或路径含 `rebuild`/`redist` 时事件全部丢失 | `shouldIgnoreWatchPath` 对绝对路径全串匹配 `/dist/`，且 `endsWith("build")` 误杀 `rebuild` | 剥离 `watchRoot` 前缀后匹配相对路径，且后缀匹配必须带 `/` 边界 | `nimi/core/watch.nim` |
 | 1.7 | Windows 10 切换深浅色标题栏不生效、WebView2 读取 `/blobs` 偶发 404 | `DwmSetWindowAttribute` 在可见窗口上需触发非客户区重绘；`CreateFileW` 缺 `FILE_SHARE_WRITE` 遇并发写入报共享冲突 | 成功后补 `SetWindowPos(..., SWP_FRAMECHANGED)`；`CreateFileW`/`ReOpenFile` 加上 `FILE_SHARE_WRITE` | `nimi/platform/windows/host.c`、`webview2/file_stream.c` |
@@ -29,8 +29,9 @@
 
 ### 2.2 锁、并发与进程生命周期
 - **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](file:///Users/zhimoe/code/knit/src/knit/store.nim)）。
-- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再调用 `process.close()`，避免并发 `writeSession`/`stopSession` 命中已关闭句柄（[agent.nim](file:///Users/zhimoe/code/knit/src/knit/agent.nim)）。
-- **交互式终端输出禁止用 `readLine` 阻塞**：Shell 提示符（`C:\code>`、`$ `）不含换行符，`readLine` 会导致界面永远看不到提示符；必须使用 `readData` 分块流式推送。
+- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再调用 `process.close()`，避免并发 `writeSession`/`stopSession` 命中已关闭句柄（[terminal.nim](file:///Users/zhimoe/code/knit/src/knit/terminal.nim)）。
+- **交互式终端输出禁止用 `readLine` 阻塞**：Shell 提示符（`C:\code>`、`$ `）不含换行符，`readLine` 会导致界面永远看不到提示符。
+- **管道输出禁止用大 buffer 的 `Stream.readData`**：Nim 的 `FileStream.readData` 走 `fread`，在管道上会阻塞到读满 buffer 或 EOF。4 KB 的读取会让终端输出攒到进程退出才一次性出现（表现为“点了没反应”）。必须用 1 字节 `readData` 逐字节取（libc 内部仍有缓冲，开销可接受）或 `select`/`PeekNamedPipe` 按可用字节读，并自行按 UTF-8/换行分帧。
 - **未跟踪大文件必须先查 `getFileSize` 再 `readFile`**：避免工作区出现数百 MB 日志/压缩包时直接 OOM 或卡死（上限 2 MB，超限仅读前 8 KB 判二进制）。
 
 ### 2.3 路径安全、Windows 大小写与配置健壮性
@@ -41,7 +42,7 @@
   - `buildSanitizedGitEnv` 在 Windows 使用 `modeCaseInsensitive`，防止 `Path`/`PATH` 重复键。
   - 用户输入的根目录（`setRoot`/`saveSettings`）先经 `expandUserPath` 展开 `~`。
 - **JSON 解析防 `AssertionDefect` 与空数组回退**：
-  - `agents.json` 等外部配置文件在遍历数组/对象前**必须**检查 `.kind == JArray` / `JObject`（`std/json` 的 `AssertionDefect` 不会被 `CatchableError` 捕获）。
+  - `settings.json` 等外部配置文件在遍历数组/对象前**必须**检查 `.kind == JArray` / `JObject`（`std/json` 的 `AssertionDefect` 不会被 `CatchableError` 捕获）。
   - `loadSettings` 区分“键不存在”与“用户主动保存了空数组 `[]`”，不能用 `if list.len > 0:` 覆盖默认值。
 - **崩溃日志同样必须脱敏**：`writeKnitCrashLog`（含回退路径）必须经过 `redact()`，禁止明文写入仓库路径、用户主目录或 token。
 
@@ -72,7 +73,7 @@
   - Blame 代码列 `.btx` 禁止设 `overflow: hidden`，否则外层 `.blamewrap` 永远无法横向滚动。
 
 ### 3.2 状态竞态、危险操作与反馈
-- **切换仓库清理顺序**：必须先 `await stopAgent()` 再将 `state.agentSession`/`state.termSession` 置 `null`，否则永远发不出 `Agent.stop` 造成进程泄漏；同时重置 `state.amend = false` / `state.noVerify = false`，并在所有异步 `await` 后校验 `token === repoLoad.token`。
+- **切换仓库清理顺序**：必须先 `await stopTerminal()` 再将 `state.termSession` 置 `null`，否则永远发不出 `Term.stop` 造成进程泄漏；同时重置 `state.amend = false` / `state.noVerify = false`，并在所有异步 `await` 后校验 `token === repoLoad.token`。
 - **“放弃更改”目标语义**：Changes 视图复选框语义是 `git add`（暂存），因此“放弃更改”必须以**当前选中文件**（或未暂存文件）为目标，绝不能把所有已暂存文件当作放弃目标。
 - **错误提示不得被覆盖**：`submitCommit` 的 `catch` 中只能弹出一条合并后的错误 Toast（保留真实 Git/Hook stderr，并将错误 Toast 显示时长设为 4.8s）；`toast()` 必须渲染 `.toast-icon` 和 `.toast-text` 以触发红/绿/蓝样式。
 - **宿主返回 `{ok: false}` 必须抛错**：`api.openFile` 与 `api.revealPath` 必须解析 JSON 并检查 `ok`，否则调用方的 `.catch()` 降级与报错永远不触发。

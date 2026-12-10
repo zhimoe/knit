@@ -58,7 +58,7 @@ const SUBJ = [
   'log: 分支图 lane 着色与 refs chip',
   'chore: 升级 libgit2 到 1.9 并补齐对拍测试',
   'fix: commit 草稿按仓库隔离',
-  'agent: 提交信息生成走 --mode=commit',
+  'feat(terminal): 内置终端流式输出',
   'docs: 多仓库看板交互说明',
   'init: exe 骨架 1.2 MB',
 ];
@@ -169,19 +169,6 @@ const shelfItems = [
   { id: '1700.patch', kind: 'patch', name: '1700.patch', subtitle: '3 个文件 · 11-26 12:20', path: '/tmp/1700.patch', epochMs: now - 40 * 60_000 },
 ];
 
-const agentConfig = {
-  defaultAgent: 'pi', concurrency: 2,
-  agents: [{ id: 'pi', label: 'Pi', command: 'pi' }, { id: 'codex', label: 'Codex', command: 'codex' }],
-  skills: [
-    { id: 'understanding-anything', label: '读代码', path: '~/skills/understanding-anything/SKILL.md' },
-    { id: 'commit-msg', label: '提交信息', path: '~/skills/commit-msg/SKILL.md' },
-    { id: 'repo-map', label: '仓库地图', path: '~/skills/repo-map/SKILL.md' },
-    { id: 'changelog', label: '变更日志', path: '~/skills/changelog/SKILL.md' },
-  ],
-  configPath: '~/.config/knit/agents.json',
-  modes: { read: ['understanding-anything'], commit: ['commit-msg'], review: ['understanding-anything', 'repo-map'] },
-};
-
 const env = (data) => ({ ok: true, data });
 const parseArg = (raw) => {
   try {
@@ -205,7 +192,7 @@ window.nimi = {
     if (method === 'Shell.version') return 'knit 0.6.0 (harness)';
     if (method === 'Shell.getState') {
       return JSON.stringify({
-        root: '/Users/zhimoe/code', scanDepth: 4,
+        root: '/Users/zhimoe/code', extraRoots: [], scanDepth: 2,
         excludeGlobs: ['node_modules', 'target', '.venv', 'vendor'],
         excludeRepos: [], selectedRepoId: 'r0', diffMode: 'split',
         editor: { command: '', args: [] }, terminal: { shell: '', args: [] },
@@ -216,18 +203,17 @@ window.nimi = {
     if (method === 'Shell.setSelected') return JSON.stringify({ ok: true });
     if (method === 'Shell.setRoot') return JSON.stringify({ ok: true, root: parseArg(arg).root || '/Users/zhimoe/code' });
     if (method === 'Shell.setExclusions') return JSON.stringify({ ok: true });
-    if (method === 'Shell.pickRoot' || method === 'Shell.pickPatch') return '';
+    if (method === 'Shell.pickRoot' || method === 'Shell.pickExtraRoot' || method === 'Shell.pickPatch') return '';
     if (method === 'Shell.openFile' || method === 'Shell.jsError' || method === 'Shell.setTheme') return { ok: true };
     if (method === 'Shell.revealPath') return JSON.stringify({ ok: true });
     if (method === 'Shell.saveSettings') return JSON.stringify({ ok: true, state: {
-      root: '/Users/zhimoe/code', scanDepth: 4,
+      root: '/Users/zhimoe/code', extraRoots: [], scanDepth: 2,
       excludeGlobs: ['node_modules', 'target', '.venv', 'vendor'],
       excludeRepos: [], selectedRepoId: 'r0', diffMode: 'split',
       editor: { command: '', args: [] }, terminal: { shell: '', args: [] },
       protectedBranches: ['main', 'master'], confirmDangerous: true,
     }});
     if (method === 'Shell.pollEvents') return '[]';
-    if (method === 'Agent.config') return env(agentConfig);
     if (method === 'Repo.cached') return env(repos);
     if (method === 'Repo.scan') return env({ repos, scanned: 16, skipped: 2, ms: 4 });
     if (method === 'Repo.status') return env({ repos, ms: 84 });
@@ -275,16 +261,15 @@ window.nimi = {
     if (method === 'Shelf.apply' || method === 'Shelf.drop') return env({ ok: true });
     if (method === 'Git.console') return env({ commands: consoleEntries });
     if (method === 'External.openTemp') return env({ path: '/tmp/scan.ts' });
-    if (method === 'Agent.start') {
+    if (method === 'Term.start') {
       const a = parseArg(arg);
       setTimeout(() => {
-        emit('agent:started', { sessionId: a.sessionId, agent: a.agent || 'pi', dir: '/tmp', command: 'pi', args: [] });
-        emit('agent:output', { sessionId: a.sessionId, chunk: '✓ 已分析当前提交与调用链\n', stream: 'out' });
-        setTimeout(() => emit('agent:exit', { sessionId: a.sessionId, code: 0, output: 'feat(gitops): 补齐分支管理与可编辑合并结果', mode: a.mode }), 120);
+        emit('term:started', { sessionId: a.sessionId, command: '/bin/zsh', args: [] });
+        emit('term:output', { sessionId: a.sessionId, chunk: '$ git status\nOn branch main\n', stream: 'out' });
       }, 30);
       return env({ sessionId: a.sessionId, code: 0 });
     }
-    if (method === 'Agent.write' || method === 'Agent.stop' || method === 'Agent.restore') return env({ ok: true });
+    if (method === 'Term.write' || method === 'Term.stop') return env({ ok: true });
     throw new Error('harness: 未实现的调用 ' + method);
   },
   async stream(method, opts) {

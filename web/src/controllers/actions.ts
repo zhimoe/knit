@@ -3,7 +3,6 @@
 import { api } from '../api';
 import type { Commit, ContextMenuItem, FileEntry, Repo } from '../types';
 import { messageHistory, saveUi } from '../draft';
-import { stagedFiles } from '../views/changes';
 import { mountContextMenu } from '../views/contextmenu';
 import { basenameOf } from '../views/icons';
 import {
@@ -13,7 +12,6 @@ import {
   renderHistoryPopover,
   renderPathFilterPopover,
   renderPickaxePopover,
-  renderSkillsPopover,
   renderTimeFilterPopover,
 } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
@@ -35,6 +33,7 @@ import {
   report,
 } from '../render';
 import {
+  addExtraRoot,
   closeFullDiff,
   loadChangeDiff,
   loadCommitFiles,
@@ -73,7 +72,7 @@ import {
   openWorktreeModal,
   runRebaseOp,
 } from './modals-blame';
-import { openAgentsConfig, reloadAgentConfig, sendTerminalInput, startAgentSession, startShellSession } from './agent-terminal';
+import { sendTerminalInput, startShellSession } from './terminal';
 
 // --- event delegation -----------------------------------------------------
 
@@ -108,8 +107,6 @@ export function openFilterPopover(kind: string, anchor: HTMLElement): void {
     }, 0);
   } else if (kind === 'history') {
     showPopover(anchor, 'pop-history', renderHistoryPopover(messageHistory()), 320, 'right');
-  } else if (kind === 'skills') {
-    showPopover(anchor, 'pop-skills', renderSkillsPopover(state.config, state.skills), 310, 'right');
   }
 }
 
@@ -257,7 +254,6 @@ export function openRepoContextMenu(repo: Repo, x: number, y: number): void {
       } else {
         if (state.selectedPath !== repo.path) await selectRepo(repo.path);
         if (id === 'terminal') {
-          state.termTab = 'term';
           state.termOpen = true;
           renderTerminalOnly(true);
           await startShellSession();
@@ -352,6 +348,10 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
     case 'change-root': {
       state.modal = { kind: 'root' };
       renderModal();
+      return;
+    }
+    case 'add-root': {
+      await addExtraRoot();
       return;
     }
     case 'rescan': {
@@ -461,8 +461,8 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       document.getElementById('msgBox')?.focus();
       return;
     }
+    case 'open-terminal':
     case 'open-terminal-at-commit': {
-      state.termTab = 'term';
       state.termOpen = true;
       renderTerminalOnly(true);
       await startShellSession();
@@ -489,6 +489,10 @@ export async function runCommandAction(cmd: string): Promise<void> {
   }
   if (cmd === 'new-repo') {
     openRepoModal('clone');
+    return;
+  }
+  if (cmd === 'add-root') {
+    await addExtraRoot();
     return;
   }
   if (cmd === 'settings') {
@@ -550,6 +554,10 @@ export async function handleDataAct(act: string): Promise<void> {
   const commit = currentCommit();
 
   switch (act) {
+    case 'add-extraroot': {
+      await addExtraRoot();
+      return;
+    }
     case 'pickroot':
     case 'picksettingsroot':
     case 'pickclonedir':
@@ -626,18 +634,6 @@ export async function handleDataAct(act: string): Promise<void> {
       } catch (error) {
         report(error);
       }
-      return;
-    }
-    case 'agent': {
-      await startAgentSession({ mode: 'read', rev: commit?.hash });
-      return;
-    }
-    case 'genmsg': {
-      if (!stagedFiles(state.changes).length) {
-        toast('先勾选至少一个文件暂存，再生成提交信息');
-        return;
-      }
-      await startAgentSession({ mode: 'commit', oneShot: 'commit' });
       return;
     }
     case 'ignorews': {
@@ -731,19 +727,6 @@ export async function handleDataAct(act: string): Promise<void> {
       await runMergeAbort();
       return;
     }
-    case 'agent-restore': {
-      const rec = state.agentDirtyRecovery;
-      if (!rec) return;
-      try {
-        await api.agentRestore(rec.path, rec.snapshotSha, rec.preUntracked);
-        state.agentDirtyRecovery = null;
-        toast('已恢复工作区到只读会话打开前', 'success');
-        await refreshAfterWrite(false);
-      } catch (error) {
-        report(error);
-      }
-      return;
-    }
     case 'refresh-console': {
       try {
         const res = await api.console();
@@ -752,14 +735,6 @@ export async function handleDataAct(act: string): Promise<void> {
       } catch (error) {
         report(error);
       }
-      return;
-    }
-    case 'open-agents-config': {
-      await openAgentsConfig();
-      return;
-    }
-    case 'reload-agent-config': {
-      await reloadAgentConfig();
       return;
     }
     case 'stash-push': {

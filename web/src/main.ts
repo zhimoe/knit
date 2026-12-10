@@ -1,6 +1,6 @@
 // knit front-end entrypoint — strictly aligned with knit-prototype/index.html.
 //
-// Boot flow: Shell.getState → Agent.config → Repo.cached (instant paint + Shell.ready)
+// Boot flow: Shell.getState → Repo.cached (instant paint + Shell.ready)
 // → Repo.scan → Repo.status → Log.list + Log.files + Repo.changes.
 
 import { api } from './api';
@@ -16,7 +16,7 @@ import { render, report } from './render';
 import { loadChanges, refreshStatus, selectRepo, switchTab } from './controllers/loader';
 import { openMerge } from './controllers/stage-merge';
 import { openBranchModal } from './controllers/branch-remote';
-import { installHostEvents } from './controllers/agent-terminal';
+import { installHostEvents } from './controllers/terminal';
 import { bindEvents } from './controllers/events';
 
 async function boot(): Promise<void> {
@@ -35,14 +35,8 @@ async function boot(): Promise<void> {
     if (state.host.gitAvailable === false) {
       toast('未检测到 Git，请安装 Git for Windows 并确保 git 在 PATH 中', 'error');
     }
-    try {
-      state.config = await api.agentConfig();
-      state.mode = 'read';
-    } catch (error) {
-      console.error(error);
-    }
-
-    if (!state.host.root) {
+    const extraRoots = state.host.extraRoots ?? [];
+    if (!state.host.root && !extraRoots.length) {
       state.repos = [];
       state.selectedPath = '';
       render();
@@ -68,6 +62,7 @@ async function boot(): Promise<void> {
 
     const scan = await api.scan({
       root: state.host.root,
+      extraRoots,
       excludeGlobs: state.host.excludeGlobs,
       scanDepth: state.host.scanDepth,
     });

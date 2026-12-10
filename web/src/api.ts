@@ -6,12 +6,6 @@
 // `window.nimi.on` without polling.
 
 import type {
-  AgentConfig,
-  AgentMode,
-  AgentQueuedEvent,
-  AgentStartedEvent,
-  AgentOutputEvent,
-  AgentExitEvent,
   BlameLine,
   ChangesResult,
   ChunkResult,
@@ -35,6 +29,9 @@ import type {
   ScanResult,
   ShelfItem,
   StatusResult,
+  TermStartedEvent,
+  TermOutputEvent,
+  TermExitEvent,
   WorktreeInfo,
 } from './types';
 
@@ -133,6 +130,8 @@ export const api = {
 
   pickRoot: () => guard('Shell.pickRoot', () => bridge().call('Shell.pickRoot') as Promise<string>),
 
+  pickExtraRoot: () => guard('Shell.pickExtraRoot', () => bridge().call('Shell.pickExtraRoot') as Promise<string>),
+
   pickPatch: () => guard('Shell.pickPatch', () => bridge().call('Shell.pickPatch') as Promise<string>),
 
   setTheme: (dark: boolean) =>
@@ -177,7 +176,8 @@ export const api = {
     }, 0);
   },
 
-  scan: (args: { root: string; excludeGlobs: string[]; scanDepth: number }) => call<ScanResult>('Repo.scan', args),
+  scan: (args: { root: string; extraRoots?: string[]; excludeGlobs: string[]; scanDepth: number }) =>
+    call<ScanResult>('Repo.scan', args),
 
   status: (paths: string[], signal?: AbortSignal) => call<StatusResult>('Repo.status', { paths }, signal),
 
@@ -311,27 +311,14 @@ export const api = {
 
   console: () => call<{ commands: ConsoleEntry[] }>('Git.console', {}),
 
-  agentConfig: () => call<AgentConfig>('Agent.config', {}),
+  /** Resolves only when the shell exits; stream via events instead. */
+  termStart: (args: { path: string; sessionId: string }) =>
+    call<{ sessionId: string; code: number }>('Term.start', args),
 
-  /** Resolves only when the process exits; stream via events instead. */
-  agentStart: (args: {
-    path: string;
-    sessionId: string;
-    mode: AgentMode;
-    skills: string[];
-    rev?: string;
-    agent?: string;
-    cols?: number;
-    rows?: number;
-  }) => call<{ sessionId: string; code: number }>('Agent.start', args),
+  termWrite: (sessionId: string, chunk: string) =>
+    call<{ ok: boolean }>('Term.write', { sessionId, chunk }),
 
-  agentWrite: (sessionId: string, chunk: string) =>
-    call<{ ok: boolean }>('Agent.write', { sessionId, chunk }),
-
-  agentStop: (sessionId: string) => call<{ ok: boolean }>('Agent.stop', { sessionId }),
-
-  agentRestore: (path: string, snapshotSha: string, preUntracked: string[]) =>
-    call<{ ok: boolean }>('Agent.restore', { path, snapshotSha, preUntracked }),
+  termStop: (sessionId: string) => call<{ ok: boolean }>('Term.stop', { sessionId }),
 
   openTemp: (path: string, hash: string, file: string) =>
     call<{ path: string }>('External.openTemp', { path, hash, file }),
@@ -460,10 +447,9 @@ export const api = {
 const EVENT_NAMES = [
   'repo:changed',
   'git:command',
-  'agent:started',
-  'agent:queued',
-  'agent:output',
-  'agent:exit',
+  'term:started',
+  'term:output',
+  'term:exit',
 ] as const;
 
 type EventName = (typeof EVENT_NAMES)[number];
@@ -520,4 +506,4 @@ export function installEventBridge(): void {
   };
 }
 
-export type { AgentQueuedEvent, AgentStartedEvent, AgentOutputEvent, AgentExitEvent, GitCommandEvent, RepoChangedEvent };
+export type { TermStartedEvent, TermOutputEvent, TermExitEvent, GitCommandEvent, RepoChangedEvent };

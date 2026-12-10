@@ -8,6 +8,7 @@ export const shellHtml = `
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="5" r="2.4"/><circle cx="6.5" cy="19" r="2.4"/><circle cx="17.5" cy="7" r="2.4"/><path d="M6.5 7.4v9.2M17.5 9.4c0 3.6-2.9 4.9-6.6 4.9H6.5"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/><path d="M12 11.5v5M9.5 14h5"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
     <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
@@ -100,13 +101,18 @@ export const shellHtml = `
           <div class="sidebar-head-top">
             <div class="eyebrow">工作区</div>
             <div class="sidebar-head-actions">
-              <button class="sidebar-add-btn" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部已启用仓库（git fetch --all --prune）">
-                <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch 全部</span>
-              </button>
-              <button class="sidebar-add-btn" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库">
-                <svg class="ic"><use href="#i-plus"></use></svg><span>克隆/新建</span>
+              <button class="sidebar-add-btn icon-only" id="addRootBtn" type="button" data-action="add-root" title="添加本地目录或已有仓库（补扫主根目录之外/更深层的仓库）" aria-label="添加本地目录或已有仓库">
+                <svg class="ic"><use href="#i-folder-plus"></use></svg>
               </button>
             </div>
+          </div>
+          <div class="sidebar-head-tools">
+            <button class="sidebar-add-btn" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部已启用仓库（git fetch --all --prune）">
+              <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch 全部</span>
+            </button>
+            <button class="sidebar-add-btn" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库">
+              <svg class="ic"><use href="#i-plus"></use></svg><span>克隆/新建</span>
+            </button>
           </div>
           <button class="root-row" type="button" data-action="change-root" title="更换根目录与排除规则">
             <span class="root-icon"><svg class="ic"><use href="#i-folder"></use></svg></span>
@@ -225,7 +231,7 @@ export const shellHtml = `
           <aside class="details" id="details" aria-label="提交详情"></aside>
         </div>
         <div class="term-splitter" id="termSplitter" role="separator" aria-orientation="horizontal" tabindex="0" title="拖动调整终端高度（双击重置）"></div>
-        <section class="terminal collapsed" id="terminal" aria-label="终端与 Agent 会话"></section>
+        <section class="terminal collapsed" id="terminal" aria-label="内置终端"></section>
       </div>
     </div>
 

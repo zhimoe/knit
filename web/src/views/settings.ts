@@ -6,10 +6,9 @@ export interface SettingsModalOptions {
   host: HostState;
   theme: 'light' | 'dark';
   saving: boolean;
-  agentConfigPath?: string;
 }
 
-export function renderSettingsModal({ host, theme, saving, agentConfigPath = '' }: SettingsModalOptions): string {
+export function renderSettingsModal({ host, theme, saving }: SettingsModalOptions): string {
   const globsText = host.excludeGlobs.join(', ');
   const protectedText = host.protectedBranches.join(', ');
   const editorArgs = host.editor.args.join(' ');
@@ -38,7 +37,7 @@ export function renderSettingsModal({ host, theme, saving, agentConfigPath = '' 
               </div>
               <div class="field-row-2">
                 <div class="field-group">
-                  <label class="field-label" for="setDepth">扫描深度（1-8）</label>
+                  <label class="field-label" for="setDepth">扫描深度（1-8，默认 2）</label>
                   <input class="field-input" id="setDepth" type="number" min="1" max="8" value="${host.scanDepth}">
                 </div>
                 <div class="field-group">
@@ -89,15 +88,6 @@ export function renderSettingsModal({ host, theme, saving, agentConfigPath = '' 
                   <label class="field-label" for="setTermArgs">终端启动参数</label>
                   <input class="field-input" id="setTermArgs" value="${esc(termArgs)}" placeholder="例：-l" spellcheck="false">
                 </div>
-              </div>
-              <div class="field-group">
-                <span class="field-label">Agent 与 Skills 配置（agents.json）</span>
-                <div class="field-row">
-                  <input class="field-input" value="${esc(agentConfigPath || 'agents.json')}" readonly spellcheck="false">
-                  <button class="btn" type="button" data-act="open-agents-config">${icon('edit')} 打开配置</button>
-                  <button class="btn" type="button" data-act="reload-agent-config">${icon('refresh')} 重新检测</button>
-                </div>
-                <div class="field-hint">可在 agents.json 中自定义 Claude / Codex / Gemini / Pi 或其他 CLI 与 Skills 路径。</div>
               </div>
             </div>
 

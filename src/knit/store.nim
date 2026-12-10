@@ -3,7 +3,7 @@
 ## Every write goes through a temp file + rename so a kill during save cannot
 ## truncate the user's config.
 
-import std/[json, locks, os, tables, times]
+import std/[json, locks, os, strutils, tables, times]
 
 import nimi/paths
 
@@ -13,6 +13,7 @@ type
   Settings* = object
     schemaVersion*: int
     root*: string
+    extraRoots*: seq[string]
     scanDepth*: int
     excludeGlobs*: seq[string]
     excludeRepos*: seq[string]
@@ -60,19 +61,14 @@ proc ensureDataDir*(): string =
   result = dataDir()
   createDir(result)
 
-proc defaultRoot*(): string =
-  ## Only pre-select `~/code` if it already exists; never fall back to the
-  ## entire home directory (on Windows that would scan & watch `AppData`,
-  ## `OneDrive`, `Documents`, etc.). Returning `""` lets the UI guide new users
-  ## to pick their workspace folder explicitly.
-  let code = getHomeDir() / "code"
-  if dirExists(code): code else: ""
-
 proc defaultSettings*(): Settings =
-  let root = defaultRoot()
-  Settings(schemaVersion: 1,
-           root: (if root.len > 0: normalizePath(root) else: ""),
-           scanDepth: 4,
+  ## First launch starts with NO workspace root. Never auto-select `~/code`
+  ## (or the home directory): the UI guides new users to pick a folder
+  ## explicitly, so no unrelated repository is scanned or watched by accident.
+  Settings(schemaVersion: 2,
+           root: "",
+           extraRoots: @[],
+           scanDepth: 2,
            excludeGlobs: DefaultExcludeGlobs,
            excludeRepos: @[],
            selectedRepoId: "",
@@ -112,10 +108,33 @@ proc loadSettings*(): Settings =
     return
   if node.hasKey("schemaVersion"):
     result.schemaVersion = node["schemaVersion"].getInt(1)
+  else:
+    result.schemaVersion = 1          # pre-versioned settings file
   if node.hasKey("root"):
     result.root = normalizePath(node["root"].getStr(result.root))
+  if node.hasKey("extraRoots") and node["extraRoots"].kind == JArray:
+    var roots: seq[string]
+    var seen: Table[string, bool]
+    for item in node["extraRoots"]:
+      let path = normalizePath(item.getStr("").strip())
+      if path.len == 0:
+        continue
+      let key = pathKey(path)
+      if seen.hasKey(key):
+        continue
+      seen[key] = true
+      roots.add path
+    result.extraRoots = roots
   if node.hasKey("scanDepth"):
-    result.scanDepth = node["scanDepth"].getInt(4)
+    result.scanDepth = max(1, min(8, node["scanDepth"].getInt(2)))
+  # schemaVersion 2: default scan depth dropped from 4 to 2 (repo directly in
+  # the root, or one level below a language folder). Migrate the old implicit
+  # default; keep an explicit non-4 choice. The new version is persisted on the
+  # next settings save, so a deliberate later 4 is not migrated again.
+  if result.schemaVersion < 2:
+    if result.scanDepth == 4:
+      result.scanDepth = 2
+    result.schemaVersion = 2
   if node.hasKey("excludeGlobs") and node["excludeGlobs"].kind == JArray:
     result.excludeGlobs = strList(node, "excludeGlobs")
   result.excludeRepos = strList(node, "excludeRepos")
@@ -146,6 +165,7 @@ proc toJson*(s: Settings): JsonNode =
   result = newJObject()
   result["schemaVersion"] = %s.schemaVersion
   result["root"] = %s.root
+  result["extraRoots"] = strArr(s.extraRoots)
   result["scanDepth"] = %s.scanDepth
   result["excludeGlobs"] = strArr(s.excludeGlobs)
   result["excludeRepos"] = strArr(s.excludeRepos)
@@ -221,7 +241,7 @@ proc loadIndexFull*(root: string): IndexCache =
     if pathKey(cachedRoot) != pathKey(root):
       return
     result.root = cachedRoot
-    result.scanDepth = node{"scanDepth"}.getInt(4)
+    result.scanDepth = node{"scanDepth"}.getInt(2)
     result.excludeGlobs = strList(node, "excludeGlobs")
     if node.hasKey("dirMtimes") and node["dirMtimes"].kind == JObject:
       for k, v in node["dirMtimes"].pairs:
@@ -247,7 +267,7 @@ proc saveIndex*(root: string, repos: seq[Repo],
                 dirMtimes: Table[string, int64] = initTable[string, int64](),
                 dirSubdirs: Table[string, seq[string]] = initTable[string, seq[string]](),
                 excludeGlobs: seq[string] = @[],
-                scanDepth = 4) =
+                scanDepth = 2) =
   acquire(indexLock)
   try:
     var items = newJArray()

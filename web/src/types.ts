@@ -120,28 +120,6 @@ export interface ConsoleEntry {
   detail?: string;
 }
 
-export interface AgentSummary {
-  id: string;
-  label: string;
-  command: string;
-  available?: boolean;
-  resolvedCommand?: string;
-}
-
-export interface SkillSummary {
-  id: string;
-  label: string;
-  path: string;
-}
-
-export interface AgentConfig {
-  defaultAgent: string;
-  concurrency: number;
-  agents: AgentSummary[];
-  skills: SkillSummary[];
-  modes: Record<string, string[]>;
-  configPath: string;
-}
 
 export interface ScanResult {
   repos: Repo[];
@@ -232,6 +210,7 @@ export interface CommitResult {
 
 export interface HostState {
   root: string;
+  extraRoots?: string[];
   scanDepth: number;
   excludeGlobs: string[];
   excludeRepos: string[];
@@ -247,37 +226,24 @@ export interface HostState {
 }
 
 export type Tab = 'log' | 'changes' | 'console' | 'shelf';
-export type Mode = 'read' | 'commit' | 'review';
-export type AgentMode = Mode | 'term';
 
-export interface AgentStartedEvent {
+export interface TermStartedEvent {
   sessionId: string;
-  agent: string;
-  dir: string;
   command: string;
   args: string[];
 }
 
-export interface AgentOutputEvent {
+export interface TermOutputEvent {
   sessionId: string;
   chunk: string;
   stream: 'out' | 'err';
 }
 
-export interface AgentQueuedEvent {
-  sessionId: string;
-  position: number;
-}
-
-export interface AgentExitEvent {
+export interface TermExitEvent {
   sessionId: string;
   code: number;
   output?: string;
-  mode?: AgentMode;
   error?: string;
-  dir?: string;
-  snapshotSha?: string;
-  preUntracked?: string[];
 }
 
 export interface GitCommandEvent {

@@ -8,14 +8,14 @@
 ## run in Nimi's GC-free `SharedQueue` background pool (`--mm:atomicArc`);
 ## `Shell.*` methods below run on the UI thread and stay short.
 
-import std/[json, os, strutils]
+import std/[json, os, strutils, tables]
 when defined(windows):
   import std/widestrs
 
 import nimi
 import nimi/[paths, shell]
 
-import ./knit/[agent, env, events, logger, services, store, types]
+import ./knit/[env, events, logger, services, store, terminal, types]
 
 when defined(windows):
   proc winMessageBoxW(hwnd: pointer, text, caption: WideCString, flags: uint32): int32
@@ -27,9 +27,8 @@ type
 var
   window: Window
   quitWhenReady = false
-  repoWatcher: FileWatcher
+  repoWatchers: seq[FileWatcher]
   devWatcher: FileWatcher
-  watchedRoot = ""
 
 proc hostEcho(msg: string) =
   when defined(windows) and defined(guiapp):
@@ -90,6 +89,7 @@ proc getState(self: Shell): string =
   let detectedGit = detectGitBinary()
   result = $ %*{
     "root": settings.root,
+    "extraRoots": settings.extraRoots,
     "scanDepth": settings.scanDepth,
     "excludeGlobs": settings.excludeGlobs,
     "excludeRepos": settings.excludeRepos,
@@ -104,26 +104,42 @@ proc getState(self: Shell): string =
     "gitPath": detectedGit
   }
 
-proc restartWatch(root: string) =
-  if repoWatcher != nil:
-    close(repoWatcher)
-    repoWatcher = nil
-  watchedRoot = root
-  if root.len == 0 or not dirExists(root):
+proc restartWatch(root: string, extraRoots: seq[string]) =
+  ## Watch the primary root plus every manually added root. Added roots that
+  ## are already inside a watched root are skipped to avoid duplicate events.
+  for watcher in repoWatchers:
+    close(watcher)
+  repoWatchers = @[]
+  var roots: seq[string]
+  if root.len > 0 and dirExists(root):
+    roots.add root
+  for extra in extraRoots:
+    if extra.len == 0 or not dirExists(extra):
+      continue
+    var covered = false
+    for existing in roots:
+      if types.pathKey(existing) == types.pathKey(extra) or
+          types.isPathUnder(extra, existing):
+        covered = true
+        break
+    if not covered:
+      roots.add extra
+  if roots.len == 0:
     return
-  try:
-    let dataNorm = types.normalizePath(dataDir())
-    var ignores = @[".git/knit/", "/EBWebView/"]
-    if dataNorm.len > 0:
-      ignores.add dataNorm
-    let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = ignores)
-    repoWatcher = watch(root, opts, proc(e: FileEvent) =
-      emitEvent("repo:changed", %*{"path": e.path.replace('\\', '/')}))
-    hostEcho("knit: watching root#" & repoId(root))
-    logInfo("watch", "watching root#" & repoId(root))
-  except CatchableError as e:
-    hostEcho("knit: watch 启动失败：" & e.msg)
-    logWarn("watch", "watch failed: " & e.msg, [root])
+  let dataNorm = types.normalizePath(dataDir())
+  var ignores = @[".git/knit/", "/EBWebView/"]
+  if dataNorm.len > 0:
+    ignores.add dataNorm
+  for watched in roots:
+    try:
+      let opts = defaultWatchOptions(minIntervalMs = 150, extraIgnores = ignores)
+      repoWatchers.add watch(watched, opts, proc(e: FileEvent) =
+        emitEvent("repo:changed", %*{"path": e.path.replace('\\', '/')}))
+      hostEcho("knit: watching root#" & repoId(watched))
+      logInfo("watch", "watching root#" & repoId(watched))
+    except CatchableError as e:
+      hostEcho("knit: watch 启动失败：" & e.msg)
+      logWarn("watch", "watch failed: " & e.msg, [watched])
 
 proc expandUserPath(path: string): string =
   let trimmed = path.strip()
@@ -152,7 +168,7 @@ proc setRoot(self: Shell, path: string): string =
   settings.selectedRepoId = ""
   store.saveSettings(settings)
   clearIndex()
-  restartWatch(settings.root)
+  restartWatch(settings.root, settings.extraRoots)
   result = $ %*{"ok": true, "root": settings.root}
 
 proc setSelected(self: Shell, repoId: string): string =
@@ -180,16 +196,30 @@ proc setExclusions(self: Shell, argsJson: string): string =
 
 proc saveSettings(self: Shell, argsJson: string): string =
   var settings = loadSettings()
+  let prevRoot = settings.root
+  let prevExtraRoots = settings.extraRoots
+  let prevScanDepth = settings.scanDepth
   try:
     let node = parseJson(argsJson)
     if node.hasKey("root") and node["root"].kind == JString:
       let nextRoot = normalizePath(expandUserPath(node["root"].getStr("")))
       if nextRoot.len > 0 and nextRoot != settings.root:
         settings.root = nextRoot
-        clearIndex()
-        restartWatch(settings.root)
+    if node.hasKey("extraRoots") and node["extraRoots"].kind == JArray:
+      var roots: seq[string]
+      var seen: Table[string, bool]
+      for item in node["extraRoots"]:
+        let path = normalizePath(expandUserPath(item.getStr("").strip()))
+        if path.len == 0:
+          continue
+        let key = pathKey(path)
+        if seen.hasKey(key):
+          continue
+        seen[key] = true
+        roots.add path
+      settings.extraRoots = roots
     if node.hasKey("scanDepth") and node["scanDepth"].kind == JInt:
-      settings.scanDepth = max(1, min(8, node["scanDepth"].getInt(4)))
+      settings.scanDepth = max(1, min(8, node["scanDepth"].getInt(2)))
     if node.hasKey("excludeGlobs") and node["excludeGlobs"].kind == JArray:
       settings.excludeGlobs = @[]
       for item in node["excludeGlobs"]:
@@ -223,6 +253,11 @@ proc saveSettings(self: Shell, argsJson: string): string =
     if node.hasKey("allowNoVerify") and node["allowNoVerify"].kind == JBool:
       settings.allowNoVerify = node["allowNoVerify"].getBool(false)
     store.saveSettings(settings)
+    if settings.root != prevRoot or settings.extraRoots != prevExtraRoots:
+      clearIndex()
+      restartWatch(settings.root, settings.extraRoots)
+    elif settings.scanDepth != prevScanDepth:
+      clearIndex()
     result = $ %*{"ok": true, "state": parseJson(self.getState())}
   except CatchableError as e:
     result = $ %*{"ok": false, "error": e.msg}
@@ -248,6 +283,24 @@ proc pickRoot(self: Shell): string =
     logWarn("dialog", "pickRoot with defaultPath failed, retrying without defaultPath: " & e.msg)
     picked = dialog.open("选择根目录（knit 会扫描其下所有 git 仓库）",
                          directory = true, defaultPath = "")
+  if picked.len > 0:
+    result = types.normalizePath(picked[0])
+  else:
+    result = ""
+
+proc pickExtraRoot(self: Shell): string =
+  ## Pick a local directory or repo to add on top of the main workspace root.
+  let settings = loadSettings()
+  let startDir =
+    if settings.root.len > 0 and dirExists(settings.root): nativeOsPath(settings.root)
+    else: nativeOsPath(getHomeDir())
+  const title = "添加目录或仓库（选择仓库本身，或包含仓库的目录）"
+  var picked: seq[string]
+  try:
+    picked = dialog.open(title, directory = true, defaultPath = startDir)
+  except CatchableError as e:
+    logWarn("dialog", "pickExtraRoot with defaultPath failed, retrying without defaultPath: " & e.msg)
+    picked = dialog.open(title, directory = true, defaultPath = "")
   if picked.len > 0:
     result = types.normalizePath(picked[0])
   else:
@@ -357,11 +410,11 @@ proc devReload() =
 
 proc cleanupRuntime() =
   enableHostEvents(false)
-  discard agent.stopAll()
+  discard terminal.stopAll()
   reapSpawnedProcs()
-  if repoWatcher != nil:
-    close(repoWatcher)
-    repoWatcher = nil
+  for watcher in repoWatchers:
+    close(watcher)
+  repoWatchers = @[]
   if devWatcher != nil:
     close(devWatcher)
     devWatcher = nil
@@ -377,12 +430,8 @@ when isMainModule:
     registerKnitServices()
     let shell = Shell()
     bindService(shell, version, ready, getState, setRoot, setSelected,
-                setExclusions, saveSettings, revealPath, pickRoot, openFile,
-                pickPatch, jsError, setTheme)
-    try:
-      discard agent.ensureDefaultConfig()
-    except CatchableError as e:
-      logWarn("boot", "ensureDefaultConfig failed: " & e.msg)
+                setExclusions, saveSettings, revealPath, pickRoot, pickExtraRoot,
+                openFile, pickPatch, jsError, setTheme)
 
     app.setName("knit")
     app.setSlug("knit")
@@ -427,7 +476,7 @@ when isMainModule:
                 discard
           cleanupRuntime()
         )
-        restartWatch(settings.root)
+        restartWatch(settings.root, settings.extraRoots)
         if getEnv(EnvKnitDev) == "1":
           devReload()
       except CatchableError as e:

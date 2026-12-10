@@ -50,10 +50,14 @@ stdout/stderr 以字节读，自己按 UTF-8 解码（非法字节替换 U+FFFD�
 ## 3. 读路径要点
 
 ### 3.1 仓库发现（`index.nim`）
-- 从根目录递归，深度 ≤ 4（可配），跳过：`node_modules`、`target`、`.venv`、`vendor`、
+- 从根目录递归，默认深度 2（可配 1–8；根目录算第 0 层），覆盖
+  `<root>/<repo>` 与 `<root>/<lang>/<repo>` 两种布局。跳过：`node_modules`、`target`、`.venv`、`vendor`、
   `.git` 自身、以及用户配置的目录名规则；**跳过隐藏目录**默认开启。
 - 判定：`<dir>/.git` 是目录 → 普通仓库；是文件 → `gitdir: <path>`（worktree/submodule）。
 - 命中仓库后**不再向下递归**。
+- 手工追加：`settings.extraRoots` 中的路径按同一深度/排除规则扫描；若路径本身是仓库，
+  只收录该仓库且不再下探。结果按规范化路径去重，因此追加主根目录内的子目录也安全。
+  附加根目录不写入主 `dirMtimes` 缓存，每次全量扫描（深度小，成本可控）。
 - 并发：`stat` 用线程池（Nim `spawn`），但目录遍历本身是 IO-bound，4 路足够。
 - 结果写 `index.json`，同时记录每层目录的 `mtime`，下次扫描只进 mtime 变化的子树。
 
