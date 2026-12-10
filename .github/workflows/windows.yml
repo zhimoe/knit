@@ -29,6 +29,17 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Ensure unzip for the Nim installer
+        shell: pwsh
+        run: |
+          # windows-latest can ship without unzip; setup-nim-action's install
+          # script requires it.
+          if (-not (Get-Command unzip.exe -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+            "C:\ProgramData\chocolatey\bin" |
+              Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
       - name: Setup Nim 2.4.2
         uses: jiro4989/setup-nim-action@v2.3.1
         with:
