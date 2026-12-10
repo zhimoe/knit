@@ -129,32 +129,6 @@
 .sf-chip.danger { color: var(--red); border-color: rgba(220, 38, 38, .28); }
 .sf-chip.danger.active { background: var(--red-dim); border-color: var(--red); color: var(--red); }
 
-/* Dynamic Agent tabs & unavailable CLI guidance */
-.term-tab.unavailable { opacity: .55; }
-.term-tab.unavailable.active { opacity: .9; }
-.term-tab-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--muted-2);
-  margin-left: 2px;
-}
-.term-unavail-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  background: var(--orange-dim);
-  border-bottom: 1px solid var(--line);
-  color: var(--text-soft);
-  font-size: 11px;
-}
-.term-unavail-bar code {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--text);
-}
-
 /* Nested Worktree / Hand rows under parent repo in sidebar */
 .repo-row.hand-row {
   padding-left: 26px;
@@ -796,56 +770,6 @@ select.field-input {
   color: var(--muted);
 }
 
-/* Agent Skills Popover */
-.skills-pop-body {
-  padding: 6px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-.skills-group-title {
-  padding: 4px 8px 6px;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.skill-row {
-  align-items: center;
-  justify-content: space-between;
-}
-.skill-row-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.skill-row-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 550;
-  color: var(--text);
-}
-.skill-badge {
-  font-family: var(--sans);
-  font-size: 9.5px;
-  font-weight: 550;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--panel-2);
-  color: var(--muted);
-}
-.skill-row-desc {
-  font-size: 10.5px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .switch {
   position: relative;
   width: 28px;

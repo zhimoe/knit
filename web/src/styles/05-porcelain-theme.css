@@ -873,39 +873,15 @@ body.resizing-v .term-splitter.active {
   font-size: 11.5px;
 }
 
-/* Terminal & Agent drawer */
+/* Terminal drawer */
 .terminal-drawer { background: var(--surface-term); border-top: 1px solid #26282f; }
 .term-head { background: var(--surface-tabbar); border-bottom: 1px solid #26282f; }
 .term-tab { font-size: 11.5px; color: var(--muted); }
 .term-tab:hover { color: var(--text); background: var(--hover-tint); }
 .term-tab.active { color: var(--text); font-weight: 600; background: var(--surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }
-.term-tab .pi-glyph { color: var(--accent); }
-.mode-seg { background: var(--panel-2); border-color: var(--line); }
-.mode-btn { font-size: 10.5px; color: var(--muted); }
-.mode-btn.active { background: var(--surface); color: var(--accent-ink); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
 .term-ctx { background: var(--surface); border-color: var(--line); color: var(--text-soft); font-size: 10.5px; }
 .term-icon-btn:hover { color: var(--text); background: var(--hover-tint-2); }
-.term-scroll { font-size: 11.5px; color: var(--text-soft); }
-.agent-banner { background: var(--surface); border-color: var(--accent-border); }
-.ab-agent { font-size: 11.5px; color: var(--text); }
-.ab-mode { background: var(--accent-dim); color: var(--accent-ink); font-size: 10px; }
-.ab-context { font-size: 10px; color: var(--muted); }
-.skill-chip { font-size: 10px; color: var(--text-soft); background: var(--panel-2); border-color: var(--line); }
-.skill-chip.plugin { color: var(--purple); background: rgba(124, 58, 237, 0.09); border-color: rgba(124, 58, 237, 0.2); }
-.t-user { color: var(--accent-ink); font-weight: 500; }
-.t-agent { color: var(--text); }
-.t-system { color: var(--orange); }
-.t-out { color: var(--muted); }
-.t-cmd { color: var(--text); }
-.t-cmd .t-path { color: var(--accent); }
-.t-cmd .t-branch { color: var(--green); }
-.t-agent code, .t-user code, .t-out code { color: var(--accent-ink); background: var(--accent-dim); font-size: 11px; }
-.t-time { color: var(--muted-2); font-size: 10px; }
-.term-action { font-size: 10.5px; color: var(--accent-ink); background: var(--accent-dim); border-color: var(--accent-border); }
-.term-input-row { background: var(--surface); border-top: 1px solid var(--line); height: 36px; flex-basis: 36px; }
-.term-input-row:focus-within { background: var(--surface); border-top-color: var(--accent); }
-.term-input { font-size: 12px; color: var(--text); }
-.term-hint, .term-collapsed-hint { font-size: 10.5px; color: var(--muted); }
+.term-collapsed-hint { font-size: 10.5px; color: var(--muted); }
 
 /* Aux views (Console & Shelf) */
 .aux-view { background: var(--surface); }
@@ -928,11 +904,11 @@ body.resizing-v .term-splitter.active {
   box-shadow: var(--shadow-pop);
 }
 .pop-title { font-size: 12px; color: var(--text); }
-.pop-sub, .pop-foot, .hist-time, .skill-desc { font-size: 10.5px; color: var(--muted); }
-.filter-option, .hist-item, .skill-row { font-size: 11.5px; color: var(--text-soft); }
-.filter-option:hover, .hist-item:hover, .skill-row:hover { color: var(--text); background: var(--hover-tint); }
+.pop-sub, .pop-foot, .hist-time { font-size: 10.5px; color: var(--muted); }
+.filter-option, .hist-item { font-size: 11.5px; color: var(--text-soft); }
+.filter-option:hover, .hist-item:hover { color: var(--text); background: var(--hover-tint); }
 .filter-option.active { color: var(--accent-ink); background: var(--accent-dim); }
-.hist-subject, .skill-name { font-size: 11.5px; color: var(--text); }
+.hist-subject { font-size: 11.5px; color: var(--text); }
 
 .modal-backdrop { background: var(--backdrop); }
 .modal {

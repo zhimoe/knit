@@ -109,15 +109,9 @@ button:focus-visible,
 .search-field input:focus-visible,
 .mini-search input:focus-visible,
 .path-field input:focus-visible,
-.term-input:focus-visible,
 .message-area:focus-visible {
   outline: none;
 }
-.term-input-row:focus-within {
-  border-top-color: rgba(91, 140, 255, 0.32);
-  background: #171920;
-}
-.term-input-row:focus-within .term-prompt { color: var(--accent-strong); }
 
 /* ============================= shell ============================= */
 .app {
