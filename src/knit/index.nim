@@ -137,6 +137,17 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
                prevReposByParent, useCache, res)
   res.dirSubdirs[normDir] = subdirs
 
+proc samePathOrFile(a, b: string): bool =
+  ## True when two paths name the same directory. `sameFile` resolves Windows
+  ## 8.3 short-name aliases (`RUNNER~1` vs `runneradmin`) that string
+  ## normalization cannot reconcile.
+  if normalizePath(a) == normalizePath(b):
+    return true
+  try:
+    sameFile(a, b)
+  except OSError:
+    false
+
 proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
                       prev: IndexCache): ScanResult =
   ## Scan `root`, skipping `walkDir` on directories whose mtime matches `prev`.
@@ -160,13 +171,8 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
   let handsDir = root / ".knit" / "hands"
   if dirExists(handsDir):
     var seen: Table[string, bool]
-    var byRealPath: Table[string, string]
     for r in result.repos:
       seen[r.path] = true
-      try:
-        byRealPath[normalizePath(expandFilename(r.path))] = r.path
-      except OSError:
-        discard
     try:
       for kind, child in walkDir(handsDir, relative = false, checkDir = true):
         if kind == pcDir and isRepoDir(child):
@@ -176,12 +182,14 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
             let wtMeta = detectWorktreeMeta(child)
             var parentPath = wtMeta.worktreeOf
             if parentPath.len > 0:
-              try:
-                let realParent = normalizePath(expandFilename(parentPath))
-                if byRealPath.hasKey(realParent):
-                  parentPath = byRealPath[realParent]
-              except OSError:
-                discard
+              # Git may write the parent path with its long form while the
+              # workspace root came from an 8.3 short path (common on Windows
+              # CI). Compare by file identity so `worktreeOf` always uses the
+              # exact path already assigned to the parent repo.
+              for r in result.repos:
+                if samePathOrFile(parentPath, r.path):
+                  parentPath = r.path
+                  break
             result.repos.add Repo(
               id: repoId(child),
               name: child.lastPathPart,

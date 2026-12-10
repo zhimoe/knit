@@ -384,7 +384,9 @@ suite "P1 worktree hand discovery":
     writeFile(gd / "knit" / "hand.json", """{"handId":"h123456"}""")
 
     let meta = detectWorktreeMeta(handDir)
-    check normalizePath(expandFilename(meta.worktreeOf)) == normalizePath(expandFilename(mainRepo))
+    # Compare by file identity: on Windows the temp dir can be an 8.3 short
+    # path (RUNNER~1) while git records the long path (runneradmin).
+    check sameFile(meta.worktreeOf, mainRepo)
     check meta.handId == "h123456"
 
     let scanned = scan(ws, @["node_modules"], depth = 4)
