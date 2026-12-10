@@ -2,14 +2,36 @@
 ## End-to-end IPC work procs: the exact JSON strings the page sends/gets,
 ## including the large-diff chunk protocol. No window is created.
 
-import std/[atomics, json, os, strutils, unittest]
+import std/[atomics, base64, json, locks, os, strutils, tables, unittest]
 
 import nimi
 
-import ../src/knit/[gitops, services]
+import ../src/knit/[events, gitops, services]
 import ./fixtures
 
 var registered = false
+
+when not defined(windows):
+  var termObsLock: Lock
+  var termOutputs: Table[string, string]
+  var termExited: Table[string, bool]
+  initLock(termObsLock)
+
+  proc termObserver(name, payload: string) {.nimcall, gcsafe.} =
+    {.cast(gcsafe).}:
+      if name != "term:data" and name != "term:exit":
+        return
+      let obj = parseJson(payload)
+      let sessionId = obj{"sessionId"}.getStr("")
+      if sessionId.len == 0:
+        return
+      acquire(termObsLock)
+      if name == "term:data":
+        termOutputs[sessionId] = termOutputs.getOrDefault(sessionId) &
+          base64.decode(obj{"data"}.getStr(""))
+      else:
+        termExited[sessionId] = true
+      release(termObsLock)
 
 proc setup() =
   if registered:
@@ -193,6 +215,84 @@ suite "IPC: terminal":
       "terminal": {"shell": shell, "args": shellArgs}})
     let res = data("Term.start", %*{"path": repo, "sessionId": "term-ipc-test"})
     check res{"code"}.getInt(-1) == 0
+
+  when not defined(windows):
+    test "two sessions stream and stop independently":
+      setup()
+      let repo = makeRepo("ipc-term-multi")
+      discard writeAndCommit(repo, "a.txt", "x\n", "init")
+      writeFile(getTempDir() / "knit-ipc-data" / "settings.json", $ %*{
+        "schemaVersion": 2,
+        "terminal": {"shell": "/bin/cat", "args": []}})
+      acquire(termObsLock)
+      termOutputs.clear()
+      termExited.clear()
+      release(termObsLock)
+      setEventObserver(termObserver)
+      defer: setEventObserver(nil)
+
+      let startedA = data("Term.start", %*{"path": repo,
+        "sessionId": "term-multi-a", "cols": 80, "rows": 24})
+      let startedB = data("Term.start", %*{"path": repo,
+        "sessionId": "term-multi-b", "cols": 100, "rows": 30})
+      check startedA{"code"}.getInt(-1) == 0
+      check startedB{"code"}.getInt(-1) == 0
+
+      discard data("Term.write", %*{"sessionId": "term-multi-a",
+        "data": base64.encode("ALPHA_MARK\n")})
+      discard data("Term.write", %*{"sessionId": "term-multi-b",
+        "data": base64.encode("BRAVO_MARK\n")})
+      check data("Term.resize", %*{"sessionId": "term-multi-a",
+        "cols": 120, "rows": 40}){"ok"}.getBool(false)
+
+      var textA, textB: string
+      for _ in 0 ..< 100:
+        acquire(termObsLock)
+        textA = termOutputs.getOrDefault("term-multi-a")
+        textB = termOutputs.getOrDefault("term-multi-b")
+        release(termObsLock)
+        if "ALPHA_MARK" in textA and "BRAVO_MARK" in textB:
+          break
+        sleep(20)
+      check "ALPHA_MARK" in textA
+      check "BRAVO_MARK" notin textA
+      check "BRAVO_MARK" in textB
+      check "ALPHA_MARK" notin textB
+
+      # Closing one tab must not disturb the other session.
+      discard data("Term.stop", %*{"sessionId": "term-multi-a"})
+      var exitedA = false
+      for _ in 0 ..< 100:
+        acquire(termObsLock)
+        exitedA = termExited.getOrDefault("term-multi-a")
+        release(termObsLock)
+        if exitedA:
+          break
+        sleep(20)
+      check exitedA
+
+      discard data("Term.write", %*{"sessionId": "term-multi-b",
+        "data": base64.encode("BRAVO_STILL\n")})
+      var textBAfter = ""
+      for _ in 0 ..< 100:
+        acquire(termObsLock)
+        textBAfter = termOutputs.getOrDefault("term-multi-b")
+        release(termObsLock)
+        if "BRAVO_STILL" in textBAfter:
+          break
+        sleep(20)
+      check "BRAVO_STILL" in textBAfter
+
+      discard data("Term.stop", %*{"sessionId": "term-multi-b"})
+      var exitedB = false
+      for _ in 0 ..< 100:
+        acquire(termObsLock)
+        exitedB = termExited.getOrDefault("term-multi-b")
+        release(termObsLock)
+        if exitedB:
+          break
+        sleep(20)
+      check exitedB
 
 suite "IPC: worktree + blame":
   test "Worktree.add/list/remove/prune and Blame.file work end-to-end":

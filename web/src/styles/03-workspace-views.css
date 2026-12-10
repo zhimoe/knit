@@ -506,7 +506,7 @@ body.resizing-v { cursor: row-resize; user-select: none; }
 #fullDiffPage[hidden] { display: none !important; }
 .app.diff-mode .viewbar,
 .app.diff-mode .workspace,
-.app.diff-mode .terminal { display: none !important; }
+.app.diff-mode .terminal-drawer { display: none !important; }
 
 .full-diff-head {
   flex: 0 0 52px;

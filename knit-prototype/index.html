@@ -197,7 +197,41 @@
 
       <aside class="details" id="details" aria-label="提交详情"></aside>
         </div>
-        <section class="terminal" id="terminal" aria-label="终端与 Agent 会话"></section>
+        <section class="terminal-drawer collapsed" id="terminal" aria-label="内置终端">
+          <div class="term-head">
+            <div class="term-tabs">
+              <span class="term-tab-wrap active">
+                <button class="term-tab active" type="button">
+                  <svg class="ic"><use href="#i-terminal"></use></svg><span>终端 1</span>
+                </button>
+                <button class="term-tab-close" type="button" title="关闭终端">
+                  <svg class="ic"><use href="#i-x"></use></svg>
+                </button>
+              </span>
+              <button class="term-tab-add" type="button" title="新建终端">
+                <svg class="ic"><use href="#i-plus"></use></svg>
+              </button>
+            </div>
+            <div class="term-actions">
+              <span class="term-ctx"><svg class="ic"><use href="#i-terminal"></use></svg><span>knit · main</span></span>
+              <button class="term-icon-btn" type="button" title="清屏"><svg class="ic"><use href="#i-refresh"></use></svg></button>
+              <button class="term-icon-btn" type="button" title="收起终端"><svg class="ic"><use href="#i-chevron-down"></use></svg></button>
+            </div>
+          </div>
+          <div class="term-body">
+            <div class="term-panes">
+              <div class="term-pane">
+                <div class="term-xterm">
+                  <div style="font-family:var(--mono);font-size:10.5px;line-height:1.72;color:#aab1bd">
+                    <div><span style="color:#86c5a3">❯</span> git status</div>
+                    <div>On branch main</div>
+                    <div>nothing to commit, working tree clean</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 

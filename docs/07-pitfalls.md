@@ -29,9 +29,12 @@
 
 ### 2.2 锁、并发与进程生命周期
 - **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](file:///Users/zhimoe/code/knit/src/knit/store.nim)）。
-- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再调用 `process.close()`，避免并发 `writeSession`/`stopSession` 命中已关闭句柄（[terminal.nim](file:///Users/zhimoe/code/knit/src/knit/terminal.nim)）。
-- **交互式终端输出禁止用 `readLine` 阻塞**：Shell 提示符（`C:\code>`、`$ `）不含换行符，`readLine` 会导致界面永远看不到提示符。
-- **管道输出禁止用大 buffer 的 `Stream.readData`**：Nim 的 `FileStream.readData` 走 `fread`，在管道上会阻塞到读满 buffer 或 EOF。4 KB 的读取会让终端输出攒到进程退出才一次性出现（表现为“点了没反应”）。必须用 1 字节 `readData` 逐字节取（libc 内部仍有缓冲，开销可接受）或 `select`/`PeekNamedPipe` 按可用字节读，并自行按 UTF-8/换行分帧。
+- **终端必须用 PTY，不能用普通管道**：没有 TTY 时 shell 不打印提示符，行编辑、Ctrl-C、TUI 程序都会失效（看起来像“终端不可用”）。POSIX 用 `posix_openpt` + `fork`/`execve`，Windows 用 ConPTY。
+- **PTY 输出必须按原始字节传输**：不要先 `decodeProcessOutput` 再分块——跨块的 UTF-8 字符、ANSI/OSC 序列会被破坏。宿主只做 base64，xterm.js 负责解码与终端状态机。
+- **PTY 输入必须分块并串行发送**：`xterm.onData` 在大粘贴时会一次给出整段文本；直接发送会超过 256 KB 限制，且 nimi 工作池并发处理 `Term.write` 会打乱按键顺序。前端按 48 KB 分块，并在每个标签内用 Promise 链串行调用；`term:started` 之前的按键留在 `pendingInput`。
+- **PTY 会话退出后必须 `waitpid`/`WaitForSingleObject` 回收**：只关闭 master/伪控制台不够，否则 macOS/Windows 会留下僵尸或泄漏句柄。
+- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再关闭 PTY/进程句柄；`Term.write`/`resize`/`stop` 也必须在同一把锁内调用 `PtyProcess`，否则会命中已被读线程 `deallocShared` 的指针。`stopPty` 只发信号并置 `closed`，**不能**关闭读线程正在 `select`/`ReadFile` 的 fd/管道句柄（[terminal.nim](file:///Users/zhimoe/code/knit/src/knit/terminal.nim)、[pty.nim](file:///Users/zhimoe/code/knit/src/knit/pty.nim)）。
+- **detached 线程的 `Thread` 对象不能放在栈上**：Nim 的 `createThread` 把入口与参数存进 `Thread`，detach 后运行时仍会读它直到线程返回；`startWork` 返回后局部 `Thread` 析构会让读线程触发 SIGBUS。用 `allocShared0(sizeof(Thread[T]))` 分配并按进程生命周期保留（每个终端标签一个小槽），OS 在 detach 后自行回收线程栈。
 - **未跟踪大文件必须先查 `getFileSize` 再 `readFile`**：避免工作区出现数百 MB 日志/压缩包时直接 OOM 或卡死（上限 2 MB，超限仅读前 8 KB 判二进制）。
 
 ### 2.3 路径安全、Windows 大小写与配置健壮性
@@ -73,7 +76,7 @@
   - Blame 代码列 `.btx` 禁止设 `overflow: hidden`，否则外层 `.blamewrap` 永远无法横向滚动。
 
 ### 3.2 状态竞态、危险操作与反馈
-- **切换仓库清理顺序**：必须先 `await stopTerminal()` 再将 `state.termSession` 置 `null`，否则永远发不出 `Term.stop` 造成进程泄漏；同时重置 `state.amend = false` / `state.noVerify = false`，并在所有异步 `await` 后校验 `token === repoLoad.token`。
+- **切换仓库清理顺序**：必须先 `await resetTerminalTabs()`（逐标签读取 `sessionId` 后 `Term.stop`，再 `disposeAllTerminals`）再重建标签；若先清空 `tab.sessionId` 会永远发不出 `Term.stop` 造成 shell 进程泄漏。同时重置 `state.amend = false` / `state.noVerify = false`，并在所有异步 `await` 后校验 `token === repoLoad.token`。
 - **“放弃更改”目标语义**：Changes 视图复选框语义是 `git add`（暂存），因此“放弃更改”必须以**当前选中文件**（或未暂存文件）为目标，绝不能把所有已暂存文件当作放弃目标。
 - **错误提示不得被覆盖**：`submitCommit` 的 `catch` 中只能弹出一条合并后的错误 Toast（保留真实 Git/Hook stderr，并将错误 Toast 显示时长设为 4.8s）；`toast()` 必须渲染 `.toast-icon` 和 `.toast-text` 以触发红/绿/蓝样式。
 - **宿主返回 `{ok: false}` 必须抛错**：`api.openFile` 与 `api.revealPath` 必须解析 JSON 并检查 `ok`，否则调用方的 `.catch()` 降级与报错永远不触发。

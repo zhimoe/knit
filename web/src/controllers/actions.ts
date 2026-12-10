@@ -72,7 +72,8 @@ import {
   openWorktreeModal,
   runRebaseOp,
 } from './modals-blame';
-import { sendTerminalInput, startShellSession } from './terminal';
+import { clearActiveTerminal } from './terminal';
+import { addTerminalTab, ensureTerminalTab, startTerminalSession } from '../terminal-session';
 
 // --- event delegation -----------------------------------------------------
 
@@ -255,8 +256,9 @@ export function openRepoContextMenu(repo: Repo, x: number, y: number): void {
         if (state.selectedPath !== repo.path) await selectRepo(repo.path);
         if (id === 'terminal') {
           state.termOpen = true;
+          const tab = ensureTerminalTab();
           renderTerminalOnly(true);
-          await startShellSession();
+          startTerminalSession(tab.id);
         } else if (id === 'fetch') await runBranchFetch();
         else if (id === 'pull') await runBranchPull(false);
         else if (id === 'push') await runBranchPush(false);
@@ -464,17 +466,27 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
     case 'open-terminal':
     case 'open-terminal-at-commit': {
       state.termOpen = true;
+      const tab = ensureTerminalTab();
       renderTerminalOnly(true);
-      await startShellSession();
+      startTerminalSession(tab.id);
+      return;
+    }
+    case 'new-terminal': {
+      state.termOpen = true;
+      const tab = addTerminalTab();
+      renderTerminalOnly(true);
+      startTerminalSession(tab.id);
       return;
     }
     case 'toggle-terminal': {
       state.termOpen = !state.termOpen;
+      const tab = state.termOpen ? ensureTerminalTab() : null;
       renderTerminalOnly(state.termOpen);
+      if (tab) startTerminalSession(tab.id);
       return;
     }
-    case 'term-send': {
-      await sendTerminalInput();
+    case 'clear-terminal': {
+      clearActiveTerminal();
       return;
     }
   }

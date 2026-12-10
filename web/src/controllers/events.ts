@@ -12,6 +12,13 @@ import { changeKey } from '../views/util';
 import { $, type AppState, currentCommit, currentCommitIndex, diffKey, lsSet, selectedRepo, state, visibleCommitList } from '../state';
 import { closePopover, showPopover, toast } from '../ui-feedback';
 import {
+  activeTermTab,
+  closeTerminalTab,
+  ensureTerminalTab,
+  setActiveTerminalTab,
+  startTerminalSession,
+} from '../terminal-session';
+import {
   answerConfirm,
   applySidebarCollapsed,
   askConfirm,
@@ -42,7 +49,6 @@ import {
   rescan,
   selectRepo,
   stepDiffFile,
-  stopTerminal,
   switchTab,
 } from './loader';
 import {
@@ -96,7 +102,6 @@ import {
   runRebaseStart,
   saveSettingsFromModal,
 } from './modals-blame';
-import { sendTerminalInput } from './terminal';
 import {
   handleDataAct,
   handleNamedAction,
@@ -1114,12 +1119,22 @@ export function bindEvents(): void {
       return;
     }
 
-    // Terminal controls
-    if (target.closest('#termClear')) {
-      state.termLines = [];
-      state.termPartial = '';
-      state.pendingWrites = [];
-      void stopTerminal().then(() => renderTerminalOnly());
+    // Terminal tabs
+    const termTabBtn = target.closest<HTMLElement>('[data-term-tab]');
+    if (termTabBtn?.dataset.termTab) {
+      setActiveTerminalTab(termTabBtn.dataset.termTab);
+      renderTerminalOnly(true);
+      startTerminalSession(termTabBtn.dataset.termTab);
+      return;
+    }
+    const termCloseBtn = target.closest<HTMLElement>('[data-term-close]');
+    if (termCloseBtn?.dataset.termClose) {
+      const tabId = termCloseBtn.dataset.termClose;
+      void closeTerminalTab(tabId).then(() => {
+        renderTerminalOnly(true);
+        const active = activeTermTab();
+        if (state.termOpen && active) startTerminalSession(active.id);
+      });
       return;
     }
 
@@ -1137,11 +1152,26 @@ export function bindEvents(): void {
     }
   });
 
+  // Ctrl+J must toggle before xterm's hidden textarea consumes the key.
+  document.addEventListener('keydown', (event) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'j') return;
+    const target = event.target as HTMLElement | null;
+    const editable = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
+    if (editable && !target?.closest('.term-xterm')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    state.termOpen = !state.termOpen;
+    const tab = state.termOpen ? ensureTerminalTab() : null;
+    renderTerminalOnly(state.termOpen);
+    if (tab) startTerminalSession(tab.id);
+  }, true);
+
   // Keyboard shortcuts
   document.addEventListener('keydown', (event) => {
     const meta = event.metaKey || event.ctrlKey;
     const target = event.target as HTMLElement | null;
     const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'));
+    const inTerminal = Boolean(target?.closest('.term-xterm'));
 
     if (event.key === 'Escape') {
       if (state.modal) {
@@ -1161,12 +1191,11 @@ export function bindEvents(): void {
         render();
         return;
       }
-      if (state.termOpen && target?.id === 'termInput') {
-        state.termOpen = false;
-        renderTerminalOnly();
-        return;
-      }
     }
+
+    // xterm owns the keyboard while focused (readline/TUI); only the Ctrl+J
+    // capture handler above is allowed to intercept.
+    if (inTerminal) return;
 
     if (meta && event.key.toLowerCase() === 'p') {
       event.preventDefault();
@@ -1192,13 +1221,6 @@ export function bindEvents(): void {
       return;
     }
 
-    if (meta && event.key.toLowerCase() === 'j') {
-      event.preventDefault();
-      state.termOpen = !state.termOpen;
-      renderTerminalOnly(state.termOpen);
-      return;
-    }
-
     if (meta && ['1', '2', '3', '4'].includes(event.key)) {
       event.preventDefault();
       const map: Record<string, Tab> = { '1': 'log', '2': 'changes', '3': 'console', '4': 'shelf' };
@@ -1209,12 +1231,6 @@ export function bindEvents(): void {
     if (meta && event.key === 'Enter' && target?.id === 'msgBox') {
       event.preventDefault();
       void submitCommit(false);
-      return;
-    }
-
-    if (event.key === 'Enter' && target?.id === 'termInput') {
-      event.preventDefault();
-      void sendTerminalInput();
       return;
     }
 

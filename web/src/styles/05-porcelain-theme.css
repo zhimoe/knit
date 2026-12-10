@@ -874,8 +874,8 @@ body.resizing-v .term-splitter.active {
 }
 
 /* Terminal & Agent drawer */
-.terminal { background: var(--surface-term); border-top: 1px solid var(--line); }
-.term-head { background: var(--surface-tabbar); border-bottom: 1px solid var(--line); }
+.terminal-drawer { background: var(--surface-term); border-top: 1px solid #26282f; }
+.term-head { background: var(--surface-tabbar); border-bottom: 1px solid #26282f; }
 .term-tab { font-size: 11.5px; color: var(--muted); }
 .term-tab:hover { color: var(--text); background: var(--hover-tint); }
 .term-tab.active { color: var(--text); font-weight: 600; background: var(--surface); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); }

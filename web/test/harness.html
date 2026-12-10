@@ -264,12 +264,12 @@ window.nimi = {
     if (method === 'Term.start') {
       const a = parseArg(arg);
       setTimeout(() => {
-        emit('term:started', { sessionId: a.sessionId, command: '/bin/zsh', args: [] });
-        emit('term:output', { sessionId: a.sessionId, chunk: '$ git status\nOn branch main\n', stream: 'out' });
+        emit('term:started', { sessionId: a.sessionId, command: '/bin/zsh', args: [], cols: 80, rows: 24 });
+        emit('term:data', { sessionId: a.sessionId, data: btoa('$ git status\r\nOn branch main\r\n') });
       }, 30);
       return env({ sessionId: a.sessionId, code: 0 });
     }
-    if (method === 'Term.write' || method === 'Term.stop') return env({ ok: true });
+    if (method === 'Term.write' || method === 'Term.resize' || method === 'Term.stop') return env({ ok: true });
     throw new Error('harness: 未实现的调用 ' + method);
   },
   async stream(method, opts) {

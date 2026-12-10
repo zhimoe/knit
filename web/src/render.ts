@@ -2,7 +2,17 @@
 
 import { IpcError } from './api';
 import type { Tab } from './types';
-import { renderTerminalPanel } from './views/terminal';
+import { renderTerminalBody, renderTerminalHeader, renderTerminalNoRepo } from './views/terminal';
+import {
+  disposeAllTerminals,
+  disposeTerminal,
+  fitTerminal,
+  focusTerminal,
+  hasTerminal,
+  mountTerminal,
+  setActiveTerminal,
+  terminalRepo,
+} from './terminal-xterm';
 import { renderBlamePanel } from './views/blame';
 import { renderBranchModal } from './views/branch';
 import {
@@ -708,35 +718,67 @@ export function renderTerminalOnly(focusInput = false): void {
   const terminal = document.getElementById('terminal');
   const splitter = document.getElementById('termSplitter');
   if (!terminal) return;
+  const repo = selectedRepo();
+  if (!repo) {
+    disposeAllTerminals();
+    terminal.className = 'terminal-drawer collapsed';
+    terminal.innerHTML = renderTerminalNoRepo();
+    if (splitter) splitter.classList.add('hidden');
+    return;
+  }
 
-  const existingInput = document.getElementById('termInput') as HTMLInputElement | null;
-  const wasFocused = Boolean(existingInput && document.activeElement === existingInput);
-  const prevValue = existingInput?.value ?? '';
-  const prevScroll = document.getElementById('termBody');
-  const atBottom = !prevScroll || prevScroll.scrollHeight - prevScroll.scrollTop - prevScroll.clientHeight < 48;
+  // Panes belong to the selected repo; drop any left from a previous one.
+  for (const tab of state.termTabs) {
+    if (hasTerminal(tab.id) && terminalRepo(tab.id) !== repo.path) disposeTerminal(tab.id);
+  }
 
-  const rendered = renderTerminalPanel({
-    open: state.termOpen,
-    repo: selectedRepo(),
-    commit: currentCommit(),
-    running: state.termSession !== null,
-    lines: state.termLines,
-  });
-
-  terminal.className = rendered.className;
-  terminal.innerHTML = rendered.html;
-  if (splitter) splitter.classList.toggle('hidden', !state.termOpen);
-
-  const nextInput = document.getElementById('termInput') as HTMLInputElement | null;
-  if (nextInput) {
-    if (prevValue) nextInput.value = prevValue;
-    if (state.termOpen && (focusInput || wasFocused) && !nextInput.disabled) {
-      nextInput.focus({ preventScroll: true });
+  if (!document.getElementById('termBody') || !terminal.querySelector('.term-head')) {
+    terminal.innerHTML = renderTerminalHeader(
+      repo,
+      currentCommit(),
+      state.termOpen,
+      state.termTabs,
+      state.activeTermTab,
+    ) + renderTerminalBody();
+  } else {
+    const head = terminal.querySelector('.term-head');
+    if (head) {
+      const scrollLeft = head.querySelector<HTMLElement>('.term-tabs')?.scrollLeft ?? 0;
+      head.outerHTML = renderTerminalHeader(
+        repo,
+        currentCommit(),
+        state.termOpen,
+        state.termTabs,
+        state.activeTermTab,
+      );
+      const tabs = terminal.querySelector<HTMLElement>('.term-head .term-tabs');
+      if (tabs) tabs.scrollLeft = scrollLeft;
     }
   }
-  const nextScroll = document.getElementById('termBody');
-  if (nextScroll && atBottom) {
-    nextScroll.scrollTop = nextScroll.scrollHeight;
+
+  for (const tab of state.termTabs) {
+    if (!hasTerminal(tab.id)) mountTerminal(tab.id, repo.path);
+  }
+  let active = state.activeTermTab;
+  if (!state.termTabs.some((tab) => tab.id === active)) {
+    active = state.termTabs[0]?.id ?? '';
+    state.activeTermTab = active;
+  }
+  setActiveTerminal(active);
+  terminal.querySelector<HTMLElement>('.term-tab-wrap.active')
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const empty = document.getElementById('termEmpty');
+  if (empty) empty.hidden = state.termTabs.length > 0;
+
+  terminal.className = `terminal-drawer ${state.termOpen ? 'open' : 'collapsed'}`;
+  if (splitter) splitter.classList.toggle('hidden', !state.termOpen);
+  if (!state.termOpen) {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest('.term-xterm')) focused.blur();
+  }
+  if (state.termOpen && active) {
+    fitTerminal(active);
+    if (focusInput) focusTerminal(active);
   }
 }
 

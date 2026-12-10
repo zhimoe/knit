@@ -1,22 +1,34 @@
-## Interactive terminal sessions (docs/05).
+## Interactive terminal sessions backed by a real PTY (docs/05).
 ##
-## A session runs inside one background worker, reads the shell's stdout one
-## byte at a time (a large `readData` blocks until the pipe fills or closes),
-## and pushes `term:output` events via Nimi's lock-free `queuePageEvent`.
-## `Term.write` / `Term.stop` reach the same process through a small locked
-## registry. This is a pipe-mode command runner without PTY (docs/05 §2).
+## POSIX uses `posix_openpt` + `fork` (see `pty.nim`); Windows uses ConPTY.
+## Each session owns a dedicated detached reader thread that pushes raw output
+## bytes as base64 `term:data` events; xterm.js renders them in the page.
+## `Term.write` sends raw keyboard bytes and `Term.resize` updates the window.
 
-import std/[json, locks, os, osproc, streams, strutils, tables, times]
+import std/[base64, json, locks, os, strtabs, strutils, tables]
+
+when defined(windows):
+  import std/winlean
+else:
+  import std/posix
 
 import nimi
 
-import ./[env, events, gitops, store, types]
+import ./[env, events, pty, store, types]
 import ./services/common
+
+const TerminalSessionIdMax = 128
 
 type
   LiveSession = object
-    process: Process
+    terminal: PtyProcess
     stopped: bool
+
+  TerminalJob = object
+    ## Fixed-size id: the job is stored inside the leaked `Thread` slot and
+    ## must not retain a GC-managed string past the caller's lifetime.
+    sessionId: array[TerminalSessionIdMax, char]
+    terminal: PtyProcess
 
 var
   sessionLock: Lock
@@ -24,67 +36,72 @@ var
 
 initLock(sessionLock)
 
+proc jobSessionId(job: TerminalJob): string =
+  var n = 0
+  while n < TerminalSessionIdMax and job.sessionId[n] != '\0':
+    inc n
+  result = newString(n)
+  if n > 0:
+    copyMem(addr result[0], unsafeAddr job.sessionId[0], n)
+
+proc newThreadSlot(): ptr Thread[TerminalJob] =
+  ## Detached threads outlive the stack frame that called `createThread`, but
+  ## Nim's runtime keeps reading `Thread` (proc pointer + argument) until the
+  ## OS thread returns. Allocate it on the shared heap and intentionally keep
+  ## it for the process lifetime (~one small slot per terminal tab); the OS
+  ## reclaims the thread stack on detach, so the leak is bounded and tiny.
+  cast[ptr Thread[TerminalJob]](
+    allocShared0(sizeof(Thread[TerminalJob])))
+
+proc detachThread(thread: var Thread[TerminalJob]) =
+  ## Each terminal owns a long-lived reader thread. Detach it so the OS
+  ## reclaims resources on exit without keeping joinable handles around.
+  when defined(windows):
+    if thread.sys != 0:
+      discard closeHandle(thread.sys)
+  else:
+    if thread.sys != 0:
+      discard pthread_detach(thread.sys)
+
 proc stopAll*(): int =
   ## Window close: every terminal process must go with it.
-  var ids: seq[string]
+  ##
+  ## `stopPty` waits for the per-session lock: the reader thread only frees the
+  ## PTY after deleting its table entry under that same lock, so no call here
+  ## can touch a freed `PtyProcess`.
   acquire(sessionLock)
-  for id in liveSessions.keys:
-    ids.add id
-  for id in ids:
-    var entry = liveSessions[id]
+  for id, entry in liveSessions.mpairs:
     entry.stopped = true
-    liveSessions[id] = entry
+    if entry.terminal != nil:
+      stopPty(entry.terminal)
+    inc result
   release(sessionLock)
-  for id in ids:
-    acquire(sessionLock)
-    let process = if liveSessions.hasKey(id): liveSessions[id].process else: nil
-    release(sessionLock)
-    if process != nil:
-      try:
-        process.inputStream.close()
-      except CatchableError:
-        discard
-      killProcessTree(process, graceMs = 1500)
-    result += 1
 
 proc stopSession*(sessionId: string): bool =
   acquire(sessionLock)
-  var entry: LiveSession
-  var found = false
-  if liveSessions.hasKey(sessionId):
-    entry = liveSessions[sessionId]
-    entry.stopped = true
-    liveSessions[sessionId] = entry
-    found = true
+  result = liveSessions.hasKey(sessionId)
+  if result:
+    liveSessions[sessionId].stopped = true
+    stopPty(liveSessions[sessionId].terminal)
   release(sessionLock)
-  if not found:
-    return false
-  try:
-    entry.process.inputStream.close()
-  except CatchableError:
-    discard
-  killProcessTree(entry.process, graceMs = 1500)
-  result = true
 
-proc writeSession*(sessionId, chunk: string): bool =
+proc writeSession*(sessionId, data: string): bool =
+  if data.len == 0:
+    return true
   acquire(sessionLock)
-  var entry: LiveSession
-  var found = false
-  if liveSessions.hasKey(sessionId):
-    entry = liveSessions[sessionId]
-    found = not entry.stopped
+  result = liveSessions.hasKey(sessionId) and
+           not liveSessions[sessionId].stopped
+  if result:
+    result = writePty(liveSessions[sessionId].terminal, data)
   release(sessionLock)
-  if not found:
-    return false
-  try:
-    let input = entry.process.inputStream
-    input.write(chunk)
-    if not chunk.endsWith("\n"):
-      input.write("\n")
-    input.flush()
-    result = true
-  except CatchableError:
-    result = false
+
+proc resizeSession*(sessionId: string, cols, rows: int): bool =
+  acquire(sessionLock)
+  result = liveSessions.hasKey(sessionId) and
+           not liveSessions[sessionId].stopped
+  if result:
+    resizePty(liveSessions[sessionId].terminal, cols, rows)
+  release(sessionLock)
 
 proc resolveTerminalCommand*(settings: Settings): tuple[command: string, args: seq[string]] =
   ## Resolve the interactive shell from user settings, falling back to
@@ -92,134 +109,80 @@ proc resolveTerminalCommand*(settings: Settings): tuple[command: string, args: s
   let configured = settings.terminalShell.strip()
   if configured.len > 0:
     return (configured, settings.terminalArgs)
-  let fallback = when defined(windows): getEnv("COMSPEC", "cmd.exe")
-                 else: getEnv("SHELL", "/bin/sh")
+  let fallback = when defined(windows):
+                   getEnv("COMSPEC", "cmd.exe")
+                 elif defined(macosx):
+                   getEnv("SHELL", "/bin/zsh")
+                 else:
+                   getEnv("SHELL", "/bin/sh")
   (fallback, settings.terminalArgs)
 
-proc splitCompleteUtf8*(raw: string): tuple[ready, rest: string] =
-  ## Split raw pipe bytes at a safe UTF-8 boundary. Incomplete trailing
-  ## sequences (and a trailing CR, so CRLF stays paired) are held for the next
-  ## read, preventing multi-byte characters from being mangled when a chunk
-  ## boundary falls inside one.
-  if raw.len == 0:
-    return ("", "")
-  var scanEnd = raw.len
-  if raw[^1] == '\r':
-    scanEnd = raw.len - 1
-  var i = scanEnd
-  var continuation = 0
-  while i > 0 and (ord(raw[i - 1]) and 0xC0) == 0x80 and continuation < 3:
-    dec i
-    inc continuation
-  if i == 0:
-    # Only continuation bytes: keep at most one partial sequence.
-    let splitAt = max(0, scanEnd - 3)
-    return (raw[0 ..< splitAt], raw[splitAt .. ^1])
-  let lead = ord(raw[i - 1])
-  let needed =
-    if lead < 0x80: 1
-    elif (lead and 0xE0) == 0xC0: 2
-    elif (lead and 0xF0) == 0xE0: 3
-    elif (lead and 0xF8) == 0xF0: 4
-    else: 0
-  if needed == 0:
-    # Invalid lead byte; let decodeProcessOutput sanitize the prefix.
-    return (raw[0 ..< scanEnd], raw[scanEnd .. ^1])
-  if scanEnd - (i - 1) < needed:
-    return (raw[0 ..< i - 1], raw[i - 1 .. ^1])
-  (raw[0 ..< scanEnd], raw[scanEnd .. ^1])
-
-proc runTerminal*(repoPath, sessionId: string): JsonNode =
-  ## Spawn the configured shell and stream its output until it exits.
+proc spawnTerminal(repoPath, sessionId: string, cols, rows: int):
+    tuple[terminal: PtyProcess, command: string, args: seq[string]] =
+  ## Spawn the configured shell, register the live session and announce it.
+  ## The caller owns the output loop.
   let resolved = resolveTerminalCommand(loadSettings())
-  var process: Process
+  var envSeq: seq[(string, string)]
+  let currentTerm = getEnv("TERM")
+  let termType = if currentTerm.len == 0 or currentTerm == "dumb":
+                   "xterm-256color"
+                 else:
+                   currentTerm
+  let envTable = buildSanitizedGitEnv([
+    ("KNIT_REPO", repoPath),
+    ("KNIT_ROOT", loadSettings().root),
+    ("TERM", termType),
+    ("COLORTERM", getEnv("COLORTERM", "truecolor"))])
+  for key in envTable.keys:
+    envSeq.add (key, envTable[key])
+
+  let terminal = startPty(resolved.command, resolved.args, repoPath, envSeq,
+                          cols, rows)
+  acquire(sessionLock)
+  liveSessions[sessionId] = LiveSession(terminal: terminal)
+  release(sessionLock)
+  emitEvent("term:started", %*{"sessionId": sessionId,
+    "command": resolved.command, "args": resolved.args,
+    "cols": cols, "rows": rows})
+  (terminal, resolved.command, resolved.args)
+
+proc streamTerminal(sessionId: string, terminal: PtyProcess): int =
   try:
-    const procOpts = when defined(windows): {poUsePath, poStdErrToStdOut, poDaemon}
-                     else: {poUsePath, poStdErrToStdOut}
-    process = startProcess(resolved.command, args = resolved.args,
-                           workingDir = repoPath,
-                           env = buildSanitizedGitEnv([
-                             ("KNIT_REPO", repoPath),
-                             ("KNIT_ROOT", loadSettings().root)]),
-                           options = procOpts)
+    var buf: array[8192, char]
+    while true:
+      let n = readPty(terminal, addr buf[0], buf.len, 100)
+      if n > 0:
+        var chunk = newString(n)
+        copyMem(addr chunk[0], addr buf[0], n)
+        emitEvent("term:data", %*{"sessionId": sessionId,
+          "data": base64.encode(chunk)})
+      elif n == PtyEof:
+        break
+  except CatchableError:
+    discard
+
+  result = waitPty(terminal)
+  acquire(sessionLock)
+  liveSessions.del(sessionId)
+  release(sessionLock)
+  closePty(terminal)
+  emitEvent("term:exit", %*{"sessionId": sessionId, "code": result})
+
+proc terminalThread(job: TerminalJob) {.thread.} =
+  {.cast(gcsafe).}:
+    discard streamTerminal(jobSessionId(job), job.terminal)
+
+proc runTerminal*(repoPath, sessionId: string, cols = 80, rows = 24): JsonNode =
+  ## Blocking form used by tests; the IPC path uses a dedicated thread.
+  try:
+    let spawned = spawnTerminal(repoPath, sessionId, cols, rows)
+    let code = streamTerminal(sessionId, spawned.terminal)
+    result = %*{"code": code}
   except OSError as e:
     let errMsg = decodeProcessOutput(e.msg)
     emitEvent("term:exit", %*{"sessionId": sessionId, "code": -1,
       "error": errMsg})
-    return %*{"code": -1, "error": errMsg}
-
-  acquire(sessionLock)
-  liveSessions[sessionId] = LiveSession(process: process)
-  release(sessionLock)
-
-  emitEvent("term:started", %*{"sessionId": sessionId,
-    "command": resolved.command, "args": resolved.args})
-
-  var collected = ""
-  var pending = ""
-  var lastFlush = epochTime()
-  proc flush() =
-    if pending.len > 0:
-      emitEvent("term:output", %*{"sessionId": sessionId, "chunk": pending,
-                                  "stream": "out"})
-      pending = ""
-      lastFlush = epochTime()
-
-  try:
-    let output = process.outputStream
-    # Read 1 byte at a time on purpose: Nim's FileStream.readData maps to
-    # fread(), which blocks until the requested byte count is filled or the
-    # pipe closes. A 4 KB read therefore swallows all output until the process
-    # exits (no streaming). Byte reads return as soon as data is available,
-    # while libc's FILE buffer keeps the syscall count low. We do our own
-    # batching/UTF-8 framing on top.
-    var rawPending = ""
-    var byteBuf: char
-    while true:
-      let n = output.readData(addr byteBuf, 1)
-      if n <= 0:
-        break
-      rawPending.add byteBuf
-      if byteBuf == '\n' or rawPending.len >= 4096 or
-          epochTime() - lastFlush >= 0.08:
-        let split = splitCompleteUtf8(rawPending)
-        rawPending = split.rest
-        if split.ready.len > 0:
-          let clean = decodeProcessOutput(split.ready.replace("\r\n", "\n"))
-          collected.add clean
-          if collected.len > 64_000:
-            collected = truncateUtf8(collected, 64_000)
-          pending.add clean
-          if epochTime() - lastFlush >= 0.08 or pending.len > 4096 or '\n' in pending:
-            flush()
-    if rawPending.len > 0:
-      let clean = decodeProcessOutput(rawPending.replace("\r\n", "\n"))
-      collected.add clean
-      if collected.len > 64_000:
-        collected = truncateUtf8(collected, 64_000)
-      pending.add clean
-  except CatchableError:
-    discard
-  flush()
-
-  var code = -1
-  try:
-    code = process.waitForExit()
-  except CatchableError:
-    discard
-
-  acquire(sessionLock)
-  liveSessions.del(sessionId)
-  release(sessionLock)
-
-  try:
-    process.close()
-  except CatchableError:
-    discard
-
-  emitEvent("term:exit", %*{"sessionId": sessionId, "code": code,
-                            "output": collected})
-  result = %*{"code": code, "output": collected}
+    result = %*{"code": -1, "error": errMsg}
 
 # --- terminal session management (Term.*) --------------------------------
 
@@ -231,14 +194,39 @@ proc startWork*(args: string, context: IpcCallContext): string =
       let sessionId = optStr(obj, "sessionId")
       if repoPath.len == 0 or sessionId.len == 0:
         return errEnvelope("internal", "缺少 path / sessionId")
+      if sessionId.len > TerminalSessionIdMax:
+        return errEnvelope("internal", "sessionId 过长")
       if not sessionId.allCharsInSet({'a'..'z', 'A'..'Z', '0'..'9', '-', '_'}):
         return errEnvelope("internal", "非法 sessionId")
       if not dirExists(repoPath):
         return errEnvelope("notFound", "仓库不存在")
       discard context.isCancelled
-      let sessionResult = runTerminal(repoPath, sessionId)
-      result = okEnvelope(%*{"sessionId": sessionId,
-        "code": sessionResult{"code"}.getInt(-1)})
+      var spawned: tuple[terminal: PtyProcess, command: string, args: seq[string]]
+      try:
+        spawned = spawnTerminal(repoPath, sessionId,
+          optInt(obj, "cols", 80), optInt(obj, "rows", 24))
+      except OSError as e:
+        let errMsg = decodeProcessOutput(e.msg)
+        emitEvent("term:exit", %*{"sessionId": sessionId, "code": -1,
+          "error": errMsg})
+        return okEnvelope(%*{"sessionId": sessionId, "code": -1})
+
+      var job = TerminalJob(terminal: spawned.terminal)
+      for i, ch in sessionId:
+        job.sessionId[i] = ch
+      let slot = newThreadSlot()
+      try:
+        createThread(slot[], terminalThread, job)
+      except CatchableError:
+        acquire(sessionLock)
+        liveSessions.del(sessionId)
+        release(sessionLock)
+        stopPty(spawned.terminal)
+        closePty(spawned.terminal)
+        deallocShared(cast[pointer](slot))
+        raise
+      detachThread(slot[])
+      result = okEnvelope(%*{"sessionId": sessionId, "code": 0})
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -247,11 +235,33 @@ proc writeWork*(args: string, context: IpcCallContext): string =
     try:
       let obj = payload(args)
       let sessionId = optStr(obj, "sessionId")
-      let chunk = optStr(obj, "chunk")
       if sessionId.len == 0:
         return errEnvelope("internal", "缺少 sessionId")
       discard context.isCancelled
-      if writeSession(sessionId, chunk):
+      let data = optStr(obj, "data")
+      var decoded: string
+      try:
+        decoded = base64.decode(data)
+      except CatchableError:
+        return errEnvelope("internal", "非法终端输入编码")
+      if writeSession(sessionId, decoded):
+        result = okEnvelope(%*{"ok": true})
+      else:
+        result = errEnvelope("notFound", "终端会话未运行")
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc resizeWork*(args: string, context: IpcCallContext): string =
+  {.cast(gcsafe).}:
+    try:
+      let obj = payload(args)
+      let sessionId = optStr(obj, "sessionId")
+      if sessionId.len == 0:
+        return errEnvelope("internal", "缺少 sessionId")
+      discard context.isCancelled
+      let cols = max(2, optInt(obj, "cols", 80))
+      let rows = max(1, optInt(obj, "rows", 24))
+      if resizeSession(sessionId, cols, rows):
         result = okEnvelope(%*{"ok": true})
       else:
         result = errEnvelope("notFound", "终端会话未运行")

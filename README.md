@@ -68,7 +68,7 @@
 - **可视化设置、Blame、Worktree、Shelf、Console 与安全护栏**：内置图形化设置弹窗（根目录、扫描深度、排除规则、编辑器、终端、受保护分支与危险操作确认）；逐行着色 `Blame`（`-M -C`）、独立目录 `Worktree`、Shelf 补丁箱、500 条环形 Git 耗时控制台，以及 `reset --hard` / 丢弃前自动快照保护。
 
 ### 4. 内置终端
-- 底部默认折叠为 38 px 精致页签条（`⌃J` / `Ctrl+J` 切换），在选中仓库的工作区启动系统 Shell，命令与输出实时流式显示（管道模式，无 PTY）。
+- 底部默认折叠为 38 px 精致页签条（`⌃J` / `Ctrl+J` 切换），在选中仓库的工作区启动系统 Shell。宿主使用真实 PTY（POSIX `posix_openpt` / Windows ConPTY），前端用 xterm.js 直接渲染并接收键盘输入，支持提示符、行编辑、Ctrl-C 与 TUI 程序；终端标签可新增、切换和关闭，每个标签是独立 PTY 会话。
 
 ---
 
@@ -111,6 +111,9 @@
 ### 本地开发与运行
 
 ```sh
+# 0. 安装前端依赖（内置终端使用 xterm.js）
+cd web && bun install && cd ..
+
 # 1. 多目标静态与类型检查（版本一致性 + 前端打包/TS + Nim 跨平台静态检查）
 ./scripts/check.sh
 

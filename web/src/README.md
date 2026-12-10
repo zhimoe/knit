@@ -14,6 +14,8 @@ Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-proto
    - `state.ts`: `AppState` store, `localStorage` wrappers, abort/token guards, and pure state selectors.
    - `ui-feedback.ts`: Toast notifications, anchored popovers, and Porcelain Light / Slate Dark theme toggling.
    - `splitters.ts`: Draggable panel resizers with double-click reset.
+   - `terminal-session.ts`: Terminal tab/session lifecycle (add/switch/close tabs, start/stop PTY sessions, repo-switch reset).
+   - `terminal-xterm.ts`: Persistent per-tab xterm.js instances, raw-byte input/output bridge, FitAddon resize handling.
    - `render.ts`: Modal lifecycle (`renderModal`, `askConfirm`) and top-level region update functions (`render`, `renderLogArea`, `renderDetailsArea`, `renderChangesArea`, etc.).
 
 3. **Domain Controllers (`controllers/`)**
@@ -21,7 +23,7 @@ Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-proto
    - `stage-merge.ts`: File/hunk/line staging & discarding, commit submission, and 3-pane / binary conflict resolution.
    - `branch-remote.ts`: Fetch/pull/push, branch/tag/remote modals, multi-commit range compare, and batch cherry-pick.
    - `modals-blame.ts`: Settings, Reflog, Clone/Init, interactive Rebase, Worktrees, and segmented Blame.
-   - `terminal.ts`: Built-in terminal drawer sessions and real-time host event listeners.
+   - `terminal.ts`: Built-in terminal host-event bridge (`term:started` / `term:data` / `term:exit`) and drawer actions.
    - `actions.ts` & `events.ts`: Context menus, command palette actions, `data-action` / `data-act` handlers, and global DOM/keyboard event delegation.
 
 4. **Entrypoint & Cascade-Ordered Styles**

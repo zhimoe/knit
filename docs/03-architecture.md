@@ -11,7 +11,8 @@
 │   ├─ gitlib/      ffi.nim (全部 importc) + read.nim + diff_blame.nim      │
 │   ├─ git/         runner + read_cli + write_cli + branch_remote + rebase  │
 │   ├─ services/    common + repo / log_diff / stage_commit / branch / ...  │
-│   └─ terminal.nim 工作区 Shell、命令写入、流式输出回收                    │
+│   ├─ terminal.nim PTY 会话生命周期、原始输入、输出事件                    │
+│   └─ pty.nim      跨平台伪终端（POSIX forkpty / Windows ConPTY）          │
 └───────────────▲───────────────────────────────────┬──────────────────────┘
                 │ bindBackgroundService (JSON, ≤256KB)│ push 事件（分块）
 ┌───────────────┴───────────────────────────────────▼──────────────────────┐
@@ -30,6 +31,7 @@
 | UI 主线程 | nimi 事件循环、`bindService`、窗口操作 | 任何 git 调用、文件大读写 |
 | 运行时 | `config.nims`：`--mm:atomicArc --threads:on` | 共享 `ref` 之外的可变全局不加锁访问 |
 | IPC 工作池（nimi 内置 `SharedQueue`，有界） | 所有 `bindBackgroundService` 方法 | 触碰窗口/菜单/控件树 |
+| 终端读线程（每个 PTY 会话一条，detached） | 阻塞读 PTY → `term:data`，退出后 `waitPty` + `closePty` | 触碰窗口/控件树 |
 | git CLI 子进程 | 写操作 | 并发同仓库写 |
 
 **同仓库串行化**：宿主维护 `Table[repoPath, seq[pending]]`，
@@ -73,8 +75,9 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 | `Merge.state` | 池 | `{path, file}` | `MergeState` | 20 s |
 | `Merge.resolve` | 池 | `{path, file, resolved}` | `{ok}` | 20 s |
 | `Shelf.list/save/apply/drop/stat/import` | 池 | `{path, …}` | `ShelfItem[]` / `{ok}` / `{text}` | 20–120 s |
-| `Term.start` | 池（0 超时） | `{path, sessionId}` | `{sessionId, code}`（结束时） | — |
-| `Term.write` | 池 | `{sessionId, chunk}` | `{ok}` | 5 s |
+| `Term.start` | 池（0 超时） | `{path, sessionId, cols, rows}` | `{sessionId, code}`（立即返回，输出走 `term:data`） | — |
+| `Term.write` | 池 | `{sessionId, data}`（base64 原始字节） | `{ok}` | 5 s |
+| `Term.resize` | 池 | `{sessionId, cols, rows}` | `{ok}` | 5 s |
 | `Term.stop` | 池 | `{sessionId}` | `{ok}` | 5 s |
 | `Git.console` | 池 | `{}` | `{commands: ConsoleEntry[]}` | 5 s |
 | `Worktree.list` | 池 | `{path}` | `{worktrees: …}` | 10 s |
@@ -109,8 +112,9 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 |---|---|---|
 | `repo:changed` | `queuePageEvent` → `window.nimi.on("repo:changed", ...)` | watch 触发（内置忽略与 150 ms 去抖），前端 500 ms 合批 |
 | `git:command` | 同上，用于 Console 面板 | 每命令 1 条 |
-| `term:output` | 同上，按换行 / 80 ms 合批 | 流式 |
-| `term:exit` | 同上 | 一次性 |
+| `term:started` | 会话就绪（shell 已注册） | 每会话 1 条 |
+| `term:data` | PTY 原始字节，base64 | 流式 |
+| `term:exit` | 会话退出（含 code / error） | 每会话 1 条 |
 
 离线夹具（`web/test/harness.html`）同时兼容 `window.nimi.on` 与 `window.knitEvent`。
 

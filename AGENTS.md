@@ -22,7 +22,7 @@
 
 ## 2. 禁止事项
 
-- ❌ Electron / Tauri / Wails / React 全家桶 / Tailwind。前端只允许：TypeScript + CodeMirror 6 + 一个 ≤5 KB 的视图库（默认 preact，或手写 DOM）。
+- ❌ Electron / Tauri / Wails / React 全家桶 / Tailwind。前端只允许：TypeScript + CodeMirror 6 + `@xterm/xterm` / `@xterm/addon-fit`（内置终端）+ 一个 ≤5 KB 的视图库（默认 preact，或手写 DOM）。
 - ❌ 自己实现 git 语义（解析 pack、算 merge、模拟 rebase）。一律调 CLI 或 libgit2。
 - ❌ 在前端做词级 diff 之外的算法工作（hunk 划分、行对齐必须由宿主给）。
 - ❌ 用 `--no-verify` 跳过 hooks，除非用户在设置里显式打开。

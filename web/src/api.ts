@@ -30,7 +30,7 @@ import type {
   ShelfItem,
   StatusResult,
   TermStartedEvent,
-  TermOutputEvent,
+  TermDataEvent,
   TermExitEvent,
   WorktreeInfo,
 } from './types';
@@ -311,12 +311,16 @@ export const api = {
 
   console: () => call<{ commands: ConsoleEntry[] }>('Git.console', {}),
 
-  /** Resolves only when the shell exits; stream via events instead. */
-  termStart: (args: { path: string; sessionId: string }) =>
+  /** Spawns the shell and returns immediately; output arrives via events. */
+  termStart: (args: { path: string; sessionId: string; cols: number; rows: number }) =>
     call<{ sessionId: string; code: number }>('Term.start', args),
 
-  termWrite: (sessionId: string, chunk: string) =>
-    call<{ ok: boolean }>('Term.write', { sessionId, chunk }),
+  /** `data` is base64-encoded raw keyboard bytes. */
+  termWrite: (sessionId: string, data: string) =>
+    call<{ ok: boolean }>('Term.write', { sessionId, data }),
+
+  termResize: (sessionId: string, cols: number, rows: number) =>
+    call<{ ok: boolean }>('Term.resize', { sessionId, cols, rows }),
 
   termStop: (sessionId: string) => call<{ ok: boolean }>('Term.stop', { sessionId }),
 
@@ -448,7 +452,7 @@ const EVENT_NAMES = [
   'repo:changed',
   'git:command',
   'term:started',
-  'term:output',
+  'term:data',
   'term:exit',
 ] as const;
 
@@ -506,4 +510,4 @@ export function installEventBridge(): void {
   };
 }
 
-export type { TermStartedEvent, TermOutputEvent, TermExitEvent, GitCommandEvent, RepoChangedEvent };
+export type { TermStartedEvent, TermDataEvent, TermExitEvent, GitCommandEvent, RepoChangedEvent };

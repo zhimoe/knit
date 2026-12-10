@@ -21,6 +21,7 @@ import {
   visibleCommitList,
 } from '../state';
 import { closePopover, toast } from '../ui-feedback';
+import { addTerminalTab, resetTerminalTabs } from '../terminal-session';
 import {
   refreshLogRowsOnly,
   render,
@@ -34,16 +35,6 @@ import {
   renderViewBar,
   report,
 } from '../render';
-
-export async function stopTerminal(): Promise<void> {
-  const active = state.termSession;
-  state.termSession = null;
-  state.termPartial = '';
-  if (active) {
-    await api.termStop(active).catch(() => undefined);
-  }
-}
-
 
 export async function refreshRebaseState(): Promise<void> {
   const repo = selectedRepo();
@@ -116,13 +107,10 @@ export async function selectRepo(path: string): Promise<void> {
   state.worktree = null;
   state.blame = null;
   state.modal = null;
-  await stopTerminal();
+  await resetTerminalTabs();
   state.amend = false;
   state.noVerify = false;
-  state.termLines = [];
-  state.termSession = null;
-  state.pendingWrites = [];
-  state.termPartial = '';
+  if (state.termOpen) addTerminalTab();
   closePopover();
   renderModal();
 

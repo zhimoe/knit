@@ -83,7 +83,7 @@ body.resizing-h .changes-splitter.active { background: rgba(91, 140, 255, .5); }
 }
 .term-splitter:hover,
 body.resizing-v .term-splitter.active { background: rgba(91, 140, 255, .5); }
-.terminal.collapsed ~ .term-splitter,
+.terminal-drawer.collapsed ~ .term-splitter,
 .term-splitter.hidden { display: none; }
 
 /* Word-level diff highlight + hunk staging + fold bar */

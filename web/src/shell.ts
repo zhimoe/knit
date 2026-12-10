@@ -231,7 +231,7 @@ export const shellHtml = `
           <aside class="details" id="details" aria-label="提交详情"></aside>
         </div>
         <div class="term-splitter" id="termSplitter" role="separator" aria-orientation="horizontal" tabindex="0" title="拖动调整终端高度（双击重置）"></div>
-        <section class="terminal collapsed" id="terminal" aria-label="内置终端"></section>
+        <section class="terminal-drawer collapsed" id="terminal" aria-label="内置终端"></section>
       </div>
     </div>
 

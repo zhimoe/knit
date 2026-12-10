@@ -1,4 +1,4 @@
-import std/[unittest, json, os, strutils, algorithm, tables, times]
+import std/[unittest, json, os, strutils, algorithm, tables, times, base64, atomics]
 
 import ../src/knit/[env, events, terminal, types, gitops, index, logger, store, services]
 import ./fixtures
@@ -396,7 +396,7 @@ suite "P1 worktree hand discovery":
         check r.handId == "h123456"
     check foundHand
 
-suite "terminal output framing":
+suite "terminal (PTY)":
   test "terminal output streams before the process exits":
     let dir = getTempDir() / "knit-terminal-stream-test"
     removeDir(dir)
@@ -427,13 +427,14 @@ suite "terminal output framing":
 
     let repo = dir / "repo"
     createDir(repo)
-    let res = runTerminal(repo, "stream-test")
+    let res = runTerminal(repo, "stream-test", 80, 24)
     check res{"code"}.getInt(-1) == 0
 
     var firstOutput = 0.0
     var exitedAt = 0.0
     for item in observed:
-      if item.name == "term:output" and "ONE" in item.payload and firstOutput == 0.0:
+      if item.name == "term:data" and "ONE" in base64.decode(
+          parseJson(item.payload){"data"}.getStr("")) and firstOutput == 0.0:
         firstOutput = item.at
       if item.name == "term:exit":
         exitedAt = item.at
@@ -442,31 +443,62 @@ suite "terminal output framing":
     # The first line must arrive well before the second line / process exit.
     check firstOutput < exitedAt - 0.15
 
-  test "splitCompleteUtf8 keeps partial UTF-8 and CRLF boundaries intact":
-    let whole = splitCompleteUtf8("你好")
-    check whole.ready == "你好"
-    check whole.rest == ""
+  when not defined(windows):
+    test "PTY accepts raw input, resize and EOF":
+      let dir = getTempDir() / "knit-terminal-input-test"
+      removeDir(dir)
+      createDir(dir)
+      let prev = getEnv(EnvKnitDataDir)
+      defer:
+        setEventObserver(nil)
+        if prev.len > 0: putEnv(EnvKnitDataDir, prev)
+        else: delEnv(EnvKnitDataDir)
+        removeDir(dir)
+      putEnv(EnvKnitDataDir, dir)
+      writeFile(dir / "settings.json", $ %*{
+        "schemaVersion": 2,
+        "terminal": {"shell": "/bin/cat", "args": []}})
 
-    # "你" E4 BD A0 followed by the first two bytes of "好" E5 A5 BD.
-    let partial = splitCompleteUtf8("你\xE5\xA5")
-    check partial.ready == "你"
-    check partial.rest == "\xE5\xA5"
+      var observed: seq[tuple[name, payload: string]]
+      proc observer(name, payload: string) {.nimcall, gcsafe.} =
+        {.cast(gcsafe).}:
+          observed.add (name, payload)
+      setEventObserver(observer)
 
-    let bareContinuation = splitCompleteUtf8("\xA5\xBD")
-    check bareContinuation.ready == ""
-    check bareContinuation.rest == "\xA5\xBD"
+      let repo = dir / "repo"
+      createDir(repo)
+      var finished: Atomic[bool]
+      proc runner() {.thread.} =
+        {.cast(gcsafe).}:
+          discard runTerminal(repo, "pty-input-test", 100, 30)
+          finished.store(true)
+      var th: Thread[void]
+      createThread(th, runner)
 
-    let crlfSplit = splitCompleteUtf8("abc\r")
-    check crlfSplit.ready == "abc"
-    check crlfSplit.rest == "\r"
-    let crlfJoined = splitCompleteUtf8("abc\r\n")
-    check crlfJoined.ready == "abc\r\n"
-    check crlfJoined.rest == ""
+      var wrote = false
+      for _ in 0 ..< 100:
+        if writeSession("pty-input-test", "PTY_INPUT_OK\n"):
+          wrote = true
+          break
+        sleep(40)
+      check wrote
+      check resizeSession("pty-input-test", 120, 40)
+      sleep(150)
+      discard writeSession("pty-input-test", "\x04")  # EOT ends `cat`
+      for _ in 0 ..< 100:
+        if finished.load():
+          break
+        sleep(40)
+      if not finished.load():
+        discard stopSession("pty-input-test")
+      joinThread(th)
+      check finished.load()
 
-    # Invalid bytes are passed through to decodeProcessOutput for sanitizing.
-    let invalid = splitCompleteUtf8("\xFF")
-    check invalid.ready == "\xFF"
-    check invalid.rest == ""
+      var output = ""
+      for item in observed:
+        if item.name == "term:data":
+          output.add base64.decode(parseJson(item.payload){"data"}.getStr(""))
+      check "PTY_INPUT_OK" in output
 
 suite "logger redaction & rotation":
   test "redacts repo paths and tokens and rotates files":

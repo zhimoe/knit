@@ -8,7 +8,7 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
 1. **Foundation & SSOT**
    - `env.nim`: Single source of truth for `KnitVersion`, `EnvKnit*` keys, `BlockedGitEnv`, `DefaultExcludeGlobs`, and `buildSanitizedGitEnv`.
    - `types.nim`: Wire data structures, `toJson` encoders, `okEnvelope` / `errEnvelope`, `repoId` (FIPS 180-4 SHA-1), `normalizePath`, and `sanitizeUtf8`.
-   - `events.nim`: Lock-free page event forwarder (`emitEvent` -> `nimi/core/pageevents`).
+   - `events.nim`: Thread-safe page event forwarder (`emitEvent` -> `nimi/core/pageevents`, plus the headless test observer).
    - `store.nim`: Atomic JSON persistence for `settings.json`, `state.json`, and `index.json`.
    - `logger.nim`: Rolling log writer with repo-path hashing (`path#<repoId>`) and token redaction.
 
@@ -25,7 +25,8 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
    - `index.nim`: Incremental filesystem-only workspace scanner (`dirMtimes` cache).
    - `diff.nim`: Unified diff parser, UTF-16 CJK-safe word-level LCS highlights, range diff, and bounded base64 image diff preview.
    - `merge.nim`: Conflict marker parser (`ours` / `base` / `theirs`) and path-confined resolution writer.
-   - `terminal.nim`: Workspace shell sessions, stdin writes, byte-streamed UTF-8-safe output, and process-tree cleanup.
+   - `terminal.nim`: PTY-backed workspace shell sessions, raw input writes, resize, and process-tree cleanup.
+   - `pty.nim`: Cross-platform pseudo-terminal bridge (POSIX `posix_openpt`/`fork`/`execve`; Windows ConPTY).
 
 4. **Background IPC Services**
    - `services.nim` + `services/{common,repo_svc,log_diff_svc,stage_commit_svc,branch_remote_svc,rebase_merge_svc,shelf_worktree_svc}.nim`:

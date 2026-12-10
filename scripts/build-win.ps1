@@ -15,6 +15,7 @@ Set-Location $Root
 
 Write-Host "[1/4] Building frontend..."
 Push-Location web
+bun install --frozen-lockfile
 bun run build
 bunx -p typescript tsc --noEmit
 Pop-Location

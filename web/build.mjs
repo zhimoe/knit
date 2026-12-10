@@ -9,6 +9,7 @@ import { watch } from 'node:fs';
 const watching = process.argv.includes('--watch');
 
 const STYLE_MODULES = [
+  'node_modules/@xterm/xterm/css/xterm.css',
   'src/styles/01-base-shell-sidebar.css',
   'src/styles/02-details-modals-terminal.css',
   'src/styles/03-workspace-views.css',

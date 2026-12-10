@@ -21,13 +21,20 @@ import type {
   Tab,
   WorktreeInfo,
 } from './types';
-import type { TermLine } from './views/terminal';
 import type { BranchModalTab } from './views/branch';
 import type { LogFilterState } from './views/log';
 import type { MergeChoice, MergeSegment } from './views/merge';
 import { changeKey } from './views/util';
 
 // --- types & state --------------------------------------------------------
+
+export interface TermTab {
+  id: string;
+  title: string;
+  sessionId: string | null;
+  /** True once the host confirmed `term:started`; input waits until then. */
+  ready: boolean;
+}
 
 export interface MergeView {
   file: string;
@@ -179,10 +186,8 @@ export interface AppState {
   modal: ActiveModal;
   popover: { key: string; anchor: HTMLElement; data?: string } | null;
   termOpen: boolean;
-  termSession: string | null;
-  termPartial: string;
-  termLines: TermLine[];
-  pendingWrites: string[];
+  termTabs: TermTab[];
+  activeTermTab: string;
 }
 
 export const DEFAULT_GLOBS = ['node_modules', 'target', '.venv', 'vendor', 'dist', 'build', '.cache'];
@@ -280,10 +285,8 @@ export const state: AppState = {
   modal: null,
   popover: null,
   termOpen: false,
-  termSession: null,
-  termPartial: '',
-  termLines: [],
-  pendingWrites: [],
+  termTabs: [],
+  activeTermTab: '',
 };
 
 export const diffRequest = { value: 0 };

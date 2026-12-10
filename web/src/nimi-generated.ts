@@ -192,6 +192,9 @@ export const Term = {
   write(args: string): Promise<string> {
     return call("Term.write", args) as Promise<string>;
   },
+  resize(args: string): Promise<string> {
+    return call("Term.resize", args) as Promise<string>;
+  },
   stop(args: string): Promise<string> {
     return call("Term.stop", args) as Promise<string>;
   },

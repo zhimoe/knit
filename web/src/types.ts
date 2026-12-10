@@ -231,18 +231,19 @@ export interface TermStartedEvent {
   sessionId: string;
   command: string;
   args: string[];
+  cols: number;
+  rows: number;
 }
 
-export interface TermOutputEvent {
+export interface TermDataEvent {
   sessionId: string;
-  chunk: string;
-  stream: 'out' | 'err';
+  /** Raw PTY output bytes, base64-encoded. */
+  data: string;
 }
 
 export interface TermExitEvent {
   sessionId: string;
   code: number;
-  output?: string;
   error?: string;
 }
 

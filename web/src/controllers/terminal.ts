@@ -1,75 +1,41 @@
-// Terminal drawer sessions and real-time host event bridge.
+// Built-in terminal: host event bridge for PTY sessions.
 
-import { api, installEventBridge, onEvent } from '../api';
-import type { GitCommandEvent, RepoChangedEvent, TermExitEvent, TermOutputEvent, TermStartedEvent } from '../types';
-import type { TermLine } from '../views/terminal';
-import { shortPath } from '../views/icons';
-import { stripAnsi } from '../views/util';
-import { selectedRepo, state, watchRefreshed } from '../state';
+import { installEventBridge, onEvent } from '../api';
+import type { GitCommandEvent, RepoChangedEvent, TermDataEvent, TermExitEvent, TermStartedEvent } from '../types';
+import { state, watchRefreshed } from '../state';
+import {
+  activeTermTab,
+  findTermTabBySession,
+  markTerminalExited,
+  markTerminalReady,
+  startTerminalSession,
+} from '../terminal-session';
+import {
+  clearTerminal as clearXtermTab,
+  decodeBase64,
+  fitTerminal,
+  focusTerminal,
+  setTerminalInputStarter,
+  writeTerminal,
+} from '../terminal-xterm';
 import {
   renderChangesArea,
   renderConsoleOnly,
   renderLogArea,
-  renderTerminalOnly,
   renderViewBar,
-  report,
 } from '../render';
 import { loadChanges, refreshStatus } from './loader';
 
-export function pushTermLine(cls: TermLine['cls'], text: string): void {
-  state.termLines.push({ cls, text });
-  if (state.termLines.length > 400) state.termLines.splice(0, state.termLines.length - 400);
-  renderTerminalOnly();
-}
-
-export async function startShellSession(): Promise<void> {
-  const repo = selectedRepo();
-  if (!repo) return;
-  if (state.termSession) return;
-  const sessionId = `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  state.termSession = sessionId;
-  state.termPartial = '';
-  state.termOpen = true;
-  pushTermLine('dim', `启动终端 · ${shortPath(repo.path)}`);
-  renderTerminalOnly(true);
-
-  void api
-    .termStart({ path: repo.path, sessionId })
-    .catch((error) => {
-      if (state.termSession === sessionId) {
-        state.termSession = null;
-        pushTermLine('err', `终端启动失败：${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
-}
-
-export async function sendTerminalInput(): Promise<void> {
-  const input = document.getElementById('termInput') as HTMLInputElement | null;
-  if (!input) return;
-  const text = input.value;
-  if (!text.trim()) return;
-  input.value = '';
-
-  // Keep the transcript ordered: finish a prompt-like partial line before
-  // printing the command the user just typed.
-  if (state.termPartial) {
-    pushTermLine('', state.termPartial);
-    state.termPartial = '';
-  }
-
-  pushTermLine('p', text);
-  if (!state.termSession) {
-    state.pendingWrites.push(`${text}\n`);
-    await startShellSession();
-    return;
-  }
-  await api.termWrite(state.termSession, `${text}\n`).catch(report);
+export function clearActiveTerminal(): void {
+  const tab = activeTermTab();
+  if (tab) clearXtermTab(tab.id);
 }
 
 // --- host events ----------------------------------------------------------
 
 export function installHostEvents(): void {
   installEventBridge();
+  setTerminalInputStarter((tabId) => startTerminalSession(tabId));
 
   onEvent('repo:changed', (raw) => {
     const ev = raw as RepoChangedEvent;
@@ -112,40 +78,28 @@ export function installHostEvents(): void {
 
   onEvent('term:started', (raw) => {
     const ev = raw as TermStartedEvent;
-    if (ev.sessionId !== state.termSession) return;
-    if (state.pendingWrites.length) {
-      const queued = state.pendingWrites.splice(0);
-      for (const chunk of queued) {
-        void api.termWrite(ev.sessionId, chunk).catch(() => undefined);
-      }
-    }
+    const tab = findTermTabBySession(ev.sessionId);
+    if (!tab) return;
+    markTerminalReady(tab.id);
+    fitTerminal(tab.id);
+    focusTerminal(tab.id);
   });
 
-  onEvent('term:output', (raw) => {
-    const ev = raw as TermOutputEvent;
-    if (ev.sessionId !== state.termSession) return;
-    const chunk = ev.chunk ?? '';
-    if (!chunk) return;
-    // The host may flush a partial line on its 80 ms timer. Keep the trailing
-    // fragment until the next chunk so a multi-byte/partial line is rendered
-    // once instead of being split into several fake lines. Strip ANSI after
-    // joining the partial so an escape sequence split across chunks is still
-    // removed.
-    const text = stripAnsi(state.termPartial + chunk);
-    const lines = text.replace(/\r/g, '').split('\n');
-    state.termPartial = lines.pop() ?? '';
-    const ready = lines.filter((line) => line.length > 0);
-    if (ready.length) pushTermLine(ev.stream === 'err' ? 'err' : '', ready.join('\n'));
+  onEvent('term:data', (raw) => {
+    const ev = raw as TermDataEvent;
+    if (!ev.data) return;
+    const tab = findTermTabBySession(ev.sessionId);
+    if (tab) writeTerminal(tab.id, decodeBase64(ev.data));
   });
 
   onEvent('term:exit', (raw) => {
     const ev = raw as TermExitEvent;
-    if (ev.sessionId !== state.termSession) return;
-    state.termSession = null;
-    if (state.termPartial) {
-      pushTermLine(ev.code === 0 ? '' : 'err', state.termPartial);
-      state.termPartial = '';
-    }
-    pushTermLine('dim', ev.error ? `终端已退出：${ev.error}` : `终端已退出（code ${ev.code}）`);
+    const tab = findTermTabBySession(ev.sessionId);
+    if (!tab) return;
+    markTerminalExited(tab.id);
+    const note = ev.error
+      ? `\r\n\x1b[31m[终端启动失败] ${ev.error}\x1b[0m\r\n`
+      : `\r\n\x1b[90m[终端已退出（code ${ev.code}）]\x1b[0m\r\n`;
+    writeTerminal(tab.id, new TextEncoder().encode(note));
   });
 }

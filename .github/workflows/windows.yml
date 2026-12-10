@@ -56,6 +56,7 @@ jobs:
         working-directory: knit/web
         shell: pwsh
         run: |
+          bun install --frozen-lockfile
           bun run build
           bunx -p typescript tsc --noEmit
           Set-Location ..

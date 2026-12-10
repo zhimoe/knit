@@ -1840,45 +1840,9 @@ function createRepo(def) {
 
 const REPOS = REPO_DEFS.map(createRepo);
 
-/* ============================================================== agent data */
-const SKILLS = [
-  { id: 'understanding-anything', name: 'understanding-anything', desc: '先建立代码地图、调用链和边界，再回答问题', defaultOn: true },
-  { id: 'codebase-index', name: 'codebase-index', desc: '检索符号、引用与相关测试', defaultOn: true },
-  { id: 'commit-craft', name: 'commit-craft', desc: '按仓库习惯起草 subject / body', defaultOn: true },
-  { id: 'diff-digest', name: 'diff-digest', desc: '把大 diff 压缩成变更摘要', defaultOn: true },
-  { id: 'test-impact', name: 'test-impact', desc: '推断受影响的测试并建议执行范围', defaultOn: false },
-  { id: 'repo-map', name: 'repo-map', desc: '构建跨仓库依赖与入口图', defaultOn: false },
-  { id: 'changelog-writer', name: 'changelog-writer', desc: '根据提交生成 CHANGELOG 条目', defaultOn: false },
-];
-const PLUGINS = [
-  { id: 'knit-agent-tools', name: 'knit-agent-tools', desc: '仓库检索、diff 摘要与提交动作', defaultOn: true },
-  { id: 'git-inspector', name: 'git-inspector', desc: '把提交、分支与工作区上下文注入 agent', defaultOn: true },
-  { id: 'terminal-profiles', name: 'terminal-profiles', desc: '把用户终端配置注入 agent 子进程', defaultOn: false },
-];
-const MODES = {
-  read: {
-    label: '读代码',
-    skills: ['understanding-anything', 'codebase-index', 'repo-map'],
-    placeholder: '询问当前代码、调用链或这个提交…',
-  },
-  commit: {
-    label: '提交',
-    skills: ['commit-craft', 'diff-digest', 'test-impact'],
-    placeholder: '让我根据 diff 起草提交信息…',
-  },
-  free: {
-    label: '自由',
-    skills: [],
-    placeholder: '与 agent 对话…',
-  },
-};
-const AGENT_LABELS = { codex: 'Codex', pi: 'pi', claude: 'Claude' };
-
 /* ================================================================== state */
 const initialDrafts = storeGet('knit:drafts', {});
 const savedExcluded = storeGet('knit:excluded', null);
-const savedSkills = storeGet('knit:skills', null);
-const savedPlugins = storeGet('knit:plugins', null);
 const savedSidebar = storeGet('knit:sidebar-collapsed', false);
 
 const state = {
@@ -1908,26 +1872,14 @@ const state = {
     : REPO_DEFS.filter((repo) => repo.excludedDefault).map((repo) => repo.id)),
   drafts: initialDrafts && typeof initialDrafts === 'object' ? initialDrafts : {},
   history: storeGet('knit:history', {}) || {},
-  aiBusy: false,
-  genToken: 0,
   draftTimer: null,
   modalToken: 0,
   terminal: {
     open: false,
-    tab: 'codex',
-    modes: { codex: 'read', pi: 'commit', claude: 'free' },
-    contextHash: null,
-    worktree: false,
-    skills: new Set(Array.isArray(savedSkills) && savedSkills.length
-      ? savedSkills
-      : SKILLS.filter((skill) => skill.defaultOn).map((skill) => skill.id)),
-    plugins: new Set(Array.isArray(savedPlugins)
-      ? savedPlugins
-      : PLUGINS.filter((plugin) => plugin.defaultOn).map((plugin) => plugin.id)),
+    tabs: [],
+    activeTab: '',
+    seq: 0,
     sessions: {},
-    inputKey: '',
-    inputDrafts: {},
-    thinking: {},
   },
 };
 
@@ -1957,8 +1909,6 @@ const firstActive = sortedRepos.find((repo) => !state.excluded.has(repo.id)) || 
 state.selectedRepoId = firstActive.id;
 state.selectedHash = firstActive.commits[0]?.hash || null;
 state.worktreeFile = firstActive.workingChanges[0]?.path || null;
-state.terminal.contextHash = state.selectedHash;
-state.terminal.inputKey = `${firstActive.id}:${state.terminal.tab}`;
 
 /* ============================================================== selectors */
 function activeRepos() {
@@ -3105,9 +3055,6 @@ function renderDetails() {
         <button class="action-btn" type="button" data-action="open-terminal-at-commit">
           ${icon('terminal')} 在终端打开
         </button>
-        <button class="action-btn soft" type="button" data-action="analyze-commit">
-          ${icon('sparkles')} AI 分析
-        </button>
         <button class="action-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">
           ${icon('expand')} 全页 diff
         </button>
@@ -3269,9 +3216,6 @@ function renderComposer() {
           <button class="msg-icon-btn" type="button" data-action="message-history" data-popover-trigger title="最近输入与提交信息记忆">
             ${icon('history')}
           </button>
-          <button class="ai-button ${state.aiBusy ? 'busy' : ''}" type="button" data-action="generate-message" title="让 agent 分析 diff 并生成提交信息" ${state.aiBusy ? 'disabled' : ''}>
-            ${icon('sparkles')} 生成
-          </button>
         </div>
         <textarea id="commitMessage" class="message-area" spellcheck="false" autocomplete="off"
           placeholder="描述这次更改…（⌘↵ 提交）">${esc(text)}</textarea>
@@ -3282,7 +3226,7 @@ function renderComposer() {
         </div>
       </div>
       <div class="cc-actions">
-        <button class="commit-btn" type="button" id="commitBtn" data-action="commit" ${state.aiBusy || !checked.length || !text.trim() ? 'disabled' : ''}>
+        <button class="commit-btn" type="button" id="commitBtn" data-action="commit" ${!checked.length || !text.trim() ? 'disabled' : ''}>
           提交 <kbd>⌘↵</kbd>
         </button>
         <span class="cc-selected" id="commitButtonHint">${checked.length} 个文件 · ${esc(repo.branch)}</span>
@@ -3345,7 +3289,7 @@ function updateCommitUI() {
   const buttonHint = $('#commitButtonHint');
   if (buttonHint) buttonHint.textContent = `${checked.length} 个文件 · ${repo.branch}`;
   const button = $('#commitBtn');
-  if (button) button.disabled = state.aiBusy || !checked.length || !message.trim();
+  if (button) button.disabled = !checked.length || !message.trim();
   const selectAll = $('#selectAllChanges');
   if (selectAll) {
     selectAll.checked = checked.length === repo.workingChanges.length && repo.workingChanges.length > 0;
@@ -3372,11 +3316,6 @@ function handleMessageInput(event) {
   const repo = currentRepo();
   if (!repo) return;
   const text = event.target.value;
-  state.genToken += 1;
-  if (state.aiBusy) {
-    state.aiBusy = false;
-    setGenerateBusy(false);
-  }
   if (text.trim()) {
     state.drafts[repo.id] = { text, ts: Date.now(), restored: false };
   } else {
@@ -3388,13 +3327,6 @@ function handleMessageInput(event) {
   updateDraftNoteUI();
   updateCharCountUI();
   updateCommitUI();
-}
-
-function setGenerateBusy(busy) {
-  const button = $('.ai-button', $('#composer'));
-  if (!button) return;
-  button.classList.toggle('busy', busy);
-  button.disabled = busy;
 }
 
 function setComposerText(text, options = {}) {
@@ -3427,101 +3359,11 @@ function setComposerText(text, options = {}) {
   if (options.toast) toast(options.toast, { tone: 'success' });
 }
 
-function captureTerminalInput() {
-  const input = $('#termInput');
-  if (input && state.terminal.domKey) state.terminal.inputDrafts[state.terminal.domKey] = input.value;
-}
-
-function setTerminalInputDraft(value) {
-  if (state.terminal.inputKey) state.terminal.inputDrafts[state.terminal.inputKey] = value;
-  const input = $('#termInput');
-  if (input) input.value = value;
-}
-
-async function typeIntoComposer(input, text, token) {
-  const note = $('#draftNote');
-  if (note) note.innerHTML = `${icon('sparkles')} agent 正在根据 diff 起草…`;
-  const chip = $('#restoreChip');
-  if (chip) chip.remove();
-  input.value = '';
-  let index = 0;
-  while (index < text.length) {
-    if (token !== state.genToken) return false;
-    index = Math.min(text.length, index + 3 + Math.floor(Math.random() * 4));
-    input.value = text.slice(0, index);
-    updateCharCountUI();
-    await sleep(13 + Math.random() * 12);
-  }
-  return token === state.genToken;
-}
-
-async function generateCommitMessage() {
-  if (state.aiBusy) return;
-  const repo = currentRepo();
-  if (!repo) return;
-  const files = checkedFiles(repo);
-  if (!files.length) {
-    toast('先勾选至少一个文件', { tone: 'error' });
-    return;
-  }
-  const input = $('#commitMessage');
-  if (!input) return;
-
-  const token = state.genToken + 1;
-  state.genToken = token;
-  state.aiBusy = true;
-  setGenerateBusy(true);
-  updateCommitUI();
-
-  if (input.value.trim()) addHistory(repo.id, input.value.trim());
-
-  state.terminal.open = true;
-  state.terminal.tab = 'codex';
-  state.terminal.modes.codex = 'commit';
-  state.terminal.worktree = true;
-  const session = ensureSession(repo, 'codex');
-  session.push({ role: 'system', text: `commit-craft 已加载 · 分析 ${files.length} 个文件的 diff…` });
-  renderTerminal({ forceBottom: true });
-  await sleep(420);
-
-  if (token !== state.genToken) { state.aiBusy = false; setGenerateBusy(false); return; }
-  session.push({ role: 'system', text: '先读变更范围，再对齐最近几次提交的语气。' });
-  renderTerminal({ forceBottom: true });
-  await sleep(460);
-
-  if (token !== state.genToken) { state.aiBusy = false; setGenerateBusy(false); return; }
-  const suggestion = buildCommitSuggestion(repo, files);
-  const stats = totalStats(filesWithStats(repo, files, 'work'));
-  session.push({
-    role: 'agent',
-    text: `已读完 ${files.length} 个文件（+${stats.additions} −${stats.deletions}），建议提交信息：\n\n${suggestion}`,
-  });
-  renderTerminal({ forceBottom: true });
-  await sleep(180);
-
-  if (token !== state.genToken) { state.aiBusy = false; setGenerateBusy(false); return; }
-  const completed = await typeIntoComposer(input, suggestion, token);
-  if (!completed || token !== state.genToken) {
-    state.aiBusy = false;
-    setGenerateBusy(false);
-    return;
-  }
-
-  state.aiBusy = false;
-  state.drafts[repo.id] = { text: suggestion, ts: Date.now(), restored: false };
-  saveDraftsSoon();
-  setGenerateBusy(false);
-  updateDraftNoteUI();
-  updateCharCountUI();
-  updateCommitUI();
-  toast('已根据当前 diff 生成提交信息', { tone: 'success' });
-}
-
 /* =============================================================== terminal */
 function initShellSession(repo) {
   const status = repo.ahead ? ` [ahead ${repo.ahead}]` : (repo.behind ? ` [behind ${repo.behind}]` : '');
   const messages = [
-    { role: 'meta', text: `Last login: Wed Nov 26 09:38:12 on ttys002` },
+    { role: 'meta', text: 'Last login: Wed Nov 26 09:38:12 on ttys002' },
     { role: 'cmd', text: 'git status --short --branch' },
   ];
   let output = `## ${repo.branch}...origin/${repo.branch}${status}\n`;
@@ -3537,197 +3379,155 @@ function initShellSession(repo) {
   return messages;
 }
 
-function initAgentSession(repo, tab) {
-  const label = AGENT_LABELS[tab] || 'Agent';
-  if (repo.id === 'knit' && tab === 'codex') {
-    return [
-      { role: 'user', text: '这个提交的 merge 曲线是怎么画的？' },
-      {
-        role: 'agent',
-        text: '`CommitGraph.tsx` 用 cubic path 替换了 polyline；`graphLayout.ts` 复用布局缓存，fork / join 共用同一半径。lane 颜色由 `laneColor()` 推导，rebase 后不会跳色。',
-      },
-    ];
+function terminalSession(repo, tabId) {
+  if (!state.terminal.sessions[tabId]) {
+    state.terminal.sessions[tabId] = initShellSession(repo);
   }
+  return state.terminal.sessions[tabId];
+}
+
+function activeTerminalTab() {
+  return state.terminal.tabs.find((tab) => tab.id === state.terminal.activeTab)
+    || state.terminal.tabs[0] || null;
+}
+
+function addTerminalTab() {
+  if (!state.terminal.tabs.length) state.terminal.seq = 0;
+  const seq = ++state.terminal.seq;
+  const tab = { id: `t${seq}`, title: `终端 ${seq}` };
+  state.terminal.tabs.push(tab);
+  state.terminal.activeTab = tab.id;
+  return tab;
+}
+
+function ensureTerminalTab() {
+  return activeTerminalTab() || addTerminalTab();
+}
+
+function switchTerminalTab(tabId) {
+  if (!state.terminal.tabs.some((tab) => tab.id === tabId)) return;
+  state.terminal.activeTab = tabId;
+  state.terminal.open = true;
+  renderTerminal();
+}
+
+function closeTerminalTab(tabId) {
+  const index = state.terminal.tabs.findIndex((tab) => tab.id === tabId);
+  if (index < 0) return;
+  state.terminal.tabs.splice(index, 1);
+  delete state.terminal.sessions[tabId];
+  if (state.terminal.activeTab === tabId) {
+    state.terminal.activeTab = state.terminal.tabs[Math.max(0, index - 1)]?.id || '';
+  }
+  renderTerminal();
+}
+
+function clearTerminalTab() {
+  const tab = activeTerminalTab();
+  if (!tab) return;
+  state.terminal.sessions[tab.id] = [];
+  renderTerminal();
+}
+
+function toggleTerminal() {
+  state.terminal.open = !state.terminal.open;
+  if (state.terminal.open) ensureTerminalTab();
+  renderTerminal();
+}
+
+function newTerminal() {
+  state.terminal.open = true;
+  addTerminalTab();
+  renderTerminal();
+}
+
+function openTerminalAtCommit() {
+  const repo = currentRepo();
   const commit = selectedCommit(repo);
-  const context = commit ? `${repo.name}@${commit.hash.slice(0, 7)}` : `${repo.name} worktree`;
-  return [{
-    role: 'agent',
-    text: `${label} 已就绪。当前上下文是 ${context}。可以让我解释提交、梳理调用链，或根据工作区 diff 起草提交信息。`,
-  }];
+  if (!repo || !commit) return;
+  state.terminal.open = true;
+  const tab = ensureTerminalTab();
+  terminalSession(repo, tab.id).push({
+    role: 'out',
+    text: `# 已附着 ${commit.hash.slice(0, 7)} · ${commit.subject}`,
+  });
+  renderTerminal();
 }
 
-function ensureSession(repo, tab) {
-  const key = `${repo.id}:${tab}`;
-  if (!state.terminal.sessions[key]) {
-    state.terminal.sessions[key] = tab === 'terminal'
-      ? initShellSession(repo)
-      : initAgentSession(repo, tab);
-  }
-  return state.terminal.sessions[key];
-}
-
-function skillsForMode(mode) {
-  const definition = MODES[mode];
-  if (!definition) return [];
-  return definition.skills.filter((skill) => state.terminal.skills.has(skill));
-}
-
-function terminalContext(repo) {
-  if (state.terminal.worktree) {
-    const selected = checkedFiles(repo).length;
-    const total = repo.workingChanges.length;
-    const suffix = selected && selected !== total ? `${selected}/${total}` : `${total}`;
-    return { kind: 'worktree', label: `worktree · ${suffix} files`, commit: null };
-  }
-  const commit = selectedCommit(repo);
-  if (!commit) return { kind: 'none', label: '无提交上下文', commit: null };
-  return { kind: 'commit', label: `@ ${commit.hash.slice(0, 7)} · ${repo.branch}`, commit };
+function resetTerminalTabs() {
+  state.terminal.sessions = {};
+  state.terminal.tabs = [];
+  state.terminal.activeTab = '';
+  state.terminal.seq = 0;
 }
 
 function renderTerminalTab(tab) {
-  const active = state.terminal.tab === tab;
-  const label = tab === 'terminal' ? '终端' : AGENT_LABELS[tab];
-  const glyph = tab === 'pi'
-    ? '<span class="pi-glyph">π</span>'
-    : icon(tab === 'terminal' ? 'terminal' : 'sparkles');
-  return `<button class="term-tab ${active ? 'active' : ''}" type="button" data-term-tab="${tab}" title="${label}">
-    ${glyph}<span>${label}</span>
-  </button>`;
+  const active = state.terminal.activeTab === tab.id;
+  return `<span class="term-tab-wrap${active ? ' active' : ''}">
+    <button class="term-tab${active ? ' active' : ''}" type="button" data-term-tab="${esc(tab.id)}" title="${esc(tab.title)}">
+      ${icon('terminal')}<span>${esc(tab.title)}</span>
+    </button>
+    <button class="term-tab-close" type="button" data-term-close="${esc(tab.id)}" title="关闭 ${esc(tab.title)}">${icon('x')}</button>
+  </span>`;
 }
 
-function renderTerminalMessage(message, repo) {
-  const actions = message.actions && message.actions.length
-    ? `<div class="term-actions-row">${message.actions.map((action) => (
-      `<button class="term-action" type="button" data-term-action="${esc(action.kind)}" data-payload="${esc(encodeURIComponent(action.payload || ''))}">
-        ${icon('check')}${esc(action.label)}
-      </button>`
-    )).join('')}</div>`
-    : '';
-
-  let body = '';
-  if (message.role === 'out' || message.role === 'meta') {
-    body = `<div class="t-line t-out"><span class="t-prefix"></span><span>${esc(message.text)}</span></div>`;
-  } else if (message.role === 'cmd') {
-    body = `<div class="t-line t-cmd"><span class="t-prefix">❯</span><span><span class="t-path">${esc(shortPath(`${state.root}/${repo.rel}`))}</span> <span class="t-branch">${esc(repo.branch)}</span>  ${esc(message.text)}</span></div>`;
-  } else if (message.role === 'user') {
-    body = `<div class="t-line t-user"><span class="t-prefix">›</span><span>${formatRichText(message.text)}</span></div>`;
-  } else if (message.role === 'agent') {
-    body = `<div class="t-line t-agent"><span class="t-prefix">▸</span><span>${formatRichText(message.text)}</span></div>`;
-  } else if (message.role === 'system') {
-    body = `<div class="t-line t-system"><span class="t-prefix">▍</span><span>${formatRichText(message.text)}</span></div>`;
-  } else {
-    body = `<div class="t-line t-out"><span class="t-prefix"></span><span>${esc(message.text)}</span></div>`;
+function renderTerminalMessage(message) {
+  if (message.role === 'cmd') {
+    return `<div class="t-line t-cmd"><span class="t-prefix">❯</span><span>${esc(message.text)}</span></div>`;
   }
-  return `<div class="t-message">${body}${actions}</div>`;
+  return `<div class="t-line t-out"><span class="t-prefix"></span><span>${esc(message.text)}</span></div>`;
 }
 
-function renderTerminal(options = {}) {
+function renderTerminal() {
   const terminal = $('#terminal');
   const repo = currentRepo();
   if (!terminal) return;
-
-  const existingInput = $('#termInput');
-  const inputWasFocused = Boolean(existingInput && document.activeElement === existingInput);
-  if (existingInput && state.terminal.domKey) {
-    state.terminal.inputDrafts[state.terminal.domKey] = existingInput.value;
-  }
-  const oldScroll = $('#termScroll');
-  const nearBottom = !oldScroll || (oldScroll.scrollHeight - oldScroll.scrollTop - oldScroll.clientHeight < 40);
-
   if (!repo) {
-    terminal.className = 'terminal collapsed';
-    terminal.innerHTML = `<div class="term-head">${renderTerminalTab('terminal')}<span class="term-collapsed-hint">没有选中的仓库</span></div>`;
+    terminal.className = 'terminal-drawer collapsed';
+    terminal.innerHTML = `<div class="term-head">
+      <div class="term-tabs"><span class="term-tab active">${icon('terminal')}<span>终端</span></span></div>
+      <span class="term-collapsed-hint">没有选中的仓库</span>
+    </div>`;
     return;
   }
 
-  const tab = state.terminal.tab;
-  const key = `${repo.id}:${tab}`;
-  const session = ensureSession(repo, tab);
-  state.terminal.inputKey = key;
-  const isAgent = tab !== 'terminal';
-  const mode = isAgent ? state.terminal.modes[tab] : null;
-  const context = isAgent ? terminalContext(repo) : null;
-  const loadedSkills = isAgent ? skillsForMode(mode) : [];
-  const loadedPlugins = isAgent ? PLUGINS.filter((plugin) => state.terminal.plugins.has(plugin.id)) : [];
-  const placeholder = tab === 'terminal'
-    ? '输入命令…（git status / git log / git diff --stat）'
-    : (MODES[mode]?.placeholder || '与 agent 对话…');
-
-  let headerActions = '';
-  if (isAgent) {
-    const modeButtons = ['read', 'commit', 'free'].map((item) => (
-      `<button class="mode-btn ${mode === item ? 'active' : ''}" type="button" data-term-mode="${item}" title="${MODES[item].label}模式">${MODES[item].label}</button>`
-    )).join('');
-    headerActions = `
-      <div class="mode-seg" role="group" aria-label="Agent 模式">${modeButtons}</div>
-      <span class="term-ctx ${context.kind === 'worktree' ? 'worktree' : ''}" title="${esc(context.label)}">
-        ${icon(context.kind === 'worktree' ? 'file' : 'crosshair')}<span>${esc(context.label)}</span>
-      </span>
-      <button class="term-icon-btn" type="button" data-action="open-skills" data-popover-trigger title="配置固定 skills 与 plugins">
-        ${icon('gear')}
-      </button>`;
-  } else {
-    headerActions = `
-      <span class="term-ctx" title="${esc(shortPath(`${state.root}/${repo.rel}`))}">
-        ${icon('terminal')}<span>${esc(repo.name)} · ${esc(repo.branch)}</span>
-      </span>`;
-  }
-
-  const banner = isAgent ? `
-    <div class="agent-banner">
-      <span class="ab-agent">${icon('sparkles')}${AGENT_LABELS[tab]}</span>
-      <span class="ab-mode">${MODES[mode].label}模式</span>
-      <span class="ab-skills-label">skills</span>
-      ${loadedSkills.length
-        ? loadedSkills.map((skill) => `<span class="skill-chip" title="${esc(skill)}">${esc(skill)}</span>`).join('')
-        : `<span class="skill-chip none">未启用固定 skill</span>`}
-      ${loadedPlugins.length ? `
-        <span class="ab-skills-label">plugins</span>
-        ${loadedPlugins.map((plugin) => `<span class="skill-chip plugin" title="${esc(plugin.desc)}">${esc(plugin.name)}</span>`).join('')}` : ''}
-      <span class="ab-context">${esc(context.label)}</span>
-    </div>` : '';
-
-  const thinking = state.terminal.thinking[key];
-  const messagesHtml = session.map((message) => renderTerminalMessage(message, repo)).join('');
-  const thinkingHtml = thinking
-    ? `<div class="t-line t-agent"><span class="t-prefix">▸</span><span class="typing"><i></i><i></i><i></i></span></div>`
+  const tab = activeTerminalTab();
+  if (tab) terminalSession(repo, tab.id);
+  const tabsHtml = state.terminal.tabs.map(renderTerminalTab).join('');
+  const launcher = state.terminal.tabs.length
+    ? ''
+    : `<button class="term-tab" type="button" data-action="open-terminal" title="打开终端">${icon('terminal')}<span>终端</span></button>`;
+  const commit = selectedCommit(repo);
+  const ctx = commit
+    ? `@ ${commit.hash.slice(0, 7)} · ${repo.branch}`
+    : `${repo.name} · ${repo.branch}`;
+  const panes = tab
+    ? `<div class="term-pane"><div class="term-xterm">
+        <div class="term-scroll" id="termScroll">${terminalSession(repo, tab.id).map(renderTerminalMessage).join('')}</div>
+      </div></div>`
     : '';
-
-  const hint = tab === 'terminal' ? '↵ 执行' : '↵ 发送';
   const body = state.terminal.open ? `
     <div class="term-body">
-      ${banner}
-      <div class="term-scroll" id="termScroll">
-        ${session.length || thinking ? '' : `<div class="t-line t-out"><span class="t-prefix"></span><span>新会话已就绪。</span></div>`}
-        ${messagesHtml}
-        ${thinkingHtml}
+      <div class="term-empty" id="termEmpty" ${tab ? 'hidden' : ''}>
+        <span>${icon('terminal')}</span>
+        <span>没有打开的终端</span>
+        <button class="btn" type="button" data-action="new-terminal">新建终端</button>
       </div>
-      <div class="term-input-row">
-        <span class="term-prompt">${icon('chevron-right')}</span>
-        <input class="term-input" id="termInput" type="text" autocomplete="off" spellcheck="false"
-          placeholder="${esc(placeholder)}" aria-label="终端输入">
-        <span class="term-hint">${hint}</span>
-        <button class="term-send" type="button" data-action="term-send" title="发送">${icon('send')}</button>
-      </div>
-    </div>` : `
-    <div class="term-body">
-      <div class="term-collapsed-hint">${esc(context ? context.label : `${repo.name} · ${repo.branch}`)}</div>
-    </div>`;
+      <div class="term-panes" id="termBody">${panes}</div>
+    </div>` : '';
 
-  terminal.className = `terminal ${state.terminal.open ? 'open' : 'collapsed'}`;
+  terminal.className = `terminal-drawer ${state.terminal.open ? 'open' : 'collapsed'}`;
   terminal.innerHTML = `
     <div class="term-head">
       <div class="term-tabs">
-        ${renderTerminalTab('terminal')}
-        ${renderTerminalTab('codex')}
-        ${renderTerminalTab('pi')}
-        ${renderTerminalTab('claude')}
+        ${tabsHtml}${launcher}
+        <button class="term-tab-add" type="button" data-action="new-terminal" title="新建终端">${icon('plus')}</button>
       </div>
       <div class="term-actions">
-        ${headerActions}
-        <button class="term-icon-btn" type="button" data-action="reset-session" title="重置当前会话">
-          ${icon('refresh')}
-        </button>
+        <span class="term-ctx" title="${esc(shortPath(`${state.root}/${repo.rel}`))}">
+          ${icon('terminal')}<span>${esc(ctx)}</span>
+        </span>
+        <button class="term-icon-btn" type="button" data-action="clear-terminal" title="清屏">${icon('refresh')}</button>
         <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="${state.terminal.open ? '收起终端' : '展开终端'}">
           ${icon(state.terminal.open ? 'chevron-down' : 'chevron-up')}
         </button>
@@ -3735,227 +3535,8 @@ function renderTerminal(options = {}) {
     </div>
     ${body}`;
 
-  const input = $('#termInput');
-  state.terminal.domKey = key;
-  if (input) {
-    input.value = state.terminal.inputDrafts[key] || '';
-    if (state.terminal.open && (options.focus || inputWasFocused)) {
-      input.focus({ preventScroll: true });
-      const pos = input.value.length;
-      input.setSelectionRange(pos, pos);
-    }
-  }
   const scroll = $('#termScroll');
-  if (scroll && (nearBottom || options.forceBottom)) {
-    scroll.scrollTop = scroll.scrollHeight;
-  }
-}
-
-function switchTerminalTab(tab) {
-  if (!['terminal', 'codex', 'pi', 'claude'].includes(tab)) return;
-  captureTerminalInput();
-  state.terminal.tab = tab;
-  state.terminal.open = true;
-  renderTerminal({ focus: true, forceBottom: true });
-}
-
-function setTerminalMode(mode) {
-  const tab = state.terminal.tab;
-  if (tab === 'terminal' || !MODES[mode]) return;
-  if (state.terminal.modes[tab] === mode) return;
-  state.terminal.modes[tab] = mode;
-  const repo = currentRepo();
-  if (repo) {
-    const session = ensureSession(repo, tab);
-    const loaded = skillsForMode(mode);
-    session.push({
-      role: 'system',
-      text: `切换到 ${MODES[mode].label}模式${loaded.length ? ` · 加载 ${loaded.join(', ')}` : ' · 未启用固定 skill'}`,
-    });
-  }
-  renderTerminal({ focus: true, forceBottom: true });
-}
-
-function resetSession() {
-  const repo = currentRepo();
-  if (!repo) return;
-  const key = `${repo.id}:${state.terminal.tab}`;
-  delete state.terminal.sessions[key];
-  state.terminal.inputDrafts[key] = '';
-  state.terminal.thinking[key] = false;
-  ensureSession(repo, state.terminal.tab);
-  renderTerminal({ focus: true, forceBottom: true });
-  toast('会话已重置', { tone: 'info', duration: 1500 });
-}
-
-function openTerminalAtCommit() {
-  const repo = currentRepo();
-  const commit = selectedCommit(repo);
-  if (!repo || !commit) return;
-  captureTerminalInput();
-  state.terminal.open = true;
-  state.terminal.tab = 'codex';
-  state.terminal.modes.codex = 'read';
-  state.terminal.worktree = false;
-  state.terminal.contextHash = commit.hash;
-  const session = ensureSession(repo, 'codex');
-  session.push({ role: 'system', text: `已附着 ${commit.hash.slice(0, 7)} · ${commit.subject}` });
-  renderTerminal({ focus: true, forceBottom: true });
-}
-
-function analyzeCommit() {
-  const repo = currentRepo();
-  const commit = selectedCommit(repo);
-  if (!repo || !commit) return;
-  captureTerminalInput();
-  state.terminal.open = true;
-  state.terminal.tab = 'codex';
-  state.terminal.modes.codex = 'read';
-  state.terminal.worktree = false;
-  state.terminal.contextHash = commit.hash;
-  const session = ensureSession(repo, 'codex');
-  const key = `${repo.id}:codex`;
-  session.push({ role: 'system', text: `已附着 ${commit.hash.slice(0, 7)} · 读代码模式` });
-  session.push({ role: 'user', text: '解释这个提交的核心改动和潜在风险。' });
-  state.terminal.thinking[key] = true;
-  renderTerminal({ forceBottom: true });
-  setTimeout(() => {
-    state.terminal.thinking[key] = false;
-    session.push({ role: 'agent', text: buildAgentAnalysis(repo, commit) });
-    if (isTerminalSessionActive(key)) renderTerminal({ focus: true });
-  }, 720);
-}
-
-function isTerminalSessionActive(key) {
-  const repo = currentRepo();
-  if (!repo || !state.terminal.open) return false;
-  return `${repo.id}:${state.terminal.tab}` === key;
-}
-
-function handleShellCommand(text, repo, session) {
-  const cmd = text.trim();
-  session.push({ role: 'cmd', text });
-  if (cmd === 'clear') {
-    session.length = 0;
-    return;
-  }
-  let output = '';
-  if (cmd === 'pwd') {
-    output = `${state.root}/${repo.rel}`;
-  } else if (cmd === 'ls') {
-    output = 'README.md   package.json   src/   tests/   docs/';
-  } else if (cmd.startsWith('git status')) {
-    const status = repo.ahead ? ` [ahead ${repo.ahead}]` : (repo.behind ? ` [behind ${repo.behind}]` : '');
-    output = `## ${repo.branch}...origin/${repo.branch}${status}\n`;
-    if (repo.workingChanges.length) {
-      output += repo.workingChanges.map((file) => `${file.status === 'A' ? 'A ' : ' M'} ${file.path}`).join('\n');
-      output += '\n\nno changes added to commit';
-    } else {
-      output += 'nothing to commit, working tree clean';
-    }
-  } else if (cmd.startsWith('git log')) {
-    output = repo.commits.slice(0, 6).map((commit) => `${commit.hash.slice(0, 7)} ${commit.subject}`).join('\n');
-  } else if (cmd === 'git branch' || cmd === 'git branch -a') {
-    output = `* ${repo.branch}\n  main\n  remotes/origin/${repo.branch}`;
-  } else if (cmd.startsWith('git diff')) {
-    const entries = filesWithStats(repo, repo.workingChanges, 'work');
-    if (!entries.length) output = '(no working tree changes)';
-    else {
-      output = entries.map((entry) => ` ${entry.path} | ${entry.additions + entry.deletions} +++---`).join('\n');
-      const totals = totalStats(entries);
-      output += `\n ${entries.length} files changed, ${totals.additions} insertions(+), ${totals.deletions} deletions(-)`;
-    }
-  } else if (cmd === 'git add .' || cmd === 'git add -A') {
-    output = '(prototype) 已将工作区更改加入暂存区。在左侧提交框中选择文件后提交。';
-  } else if (cmd === 'help') {
-    output = '支持：git status · git log · git diff · git branch · git add . · pwd · ls · clear';
-  } else if (cmd === 'exit') {
-    output = '会话在后台保留，点击标签页可以回来。';
-  } else {
-    output = `zsh: command not found: ${cmd.split(/\s+/)[0]}`;
-  }
-  if (output) session.push({ role: 'out', text: output });
-}
-
-function buildCommitSuggestionForRepo(repo, files) {
-  return buildCommitSuggestion(repo, files);
-}
-
-function buildAgentReply(tab, text, repo) {
-  const label = AGENT_LABELS[tab] || 'Agent';
-  const inputFiles = checkedFiles(repo).length ? checkedFiles(repo) : repo.workingChanges;
-  const commit = state.terminal.worktree ? null : selectedCommit(repo);
-  const wantsCommit = /提交信息|commit message|生成.*提交|写.*提交|commit msg/i.test(text);
-  const wantsAnalysis = /解释|分析|diff|改了什么|做了什么|风险|review/i.test(text);
-  const contextText = state.terminal.worktree
-    ? `worktree（${repo.workingChanges.length} 个文件）`
-    : (commit ? `提交 ${commit.hash.slice(0, 7)}` : '当前仓库');
-
-  if (wantsCommit) {
-    if (!inputFiles.length) {
-      return { text: `工作区是干净的，暂时没有 diff 可以总结。选中一个提交或产生一些改动，我再起草提交信息。` };
-    }
-    const suggestion = buildCommitSuggestionForRepo(repo, inputFiles);
-    const stats = totalStats(filesWithStats(repo, inputFiles, 'work'));
-    return {
-      text: `基于 ${contextText} 的 ${inputFiles.length} 个文件（+${stats.additions} −${stats.deletions}）起草如下：\n\n${suggestion}\n\n需要更短的 subject，或拆成多个提交，可以继续让我调整。`,
-      actions: [{ kind: 'apply-message', label: '填入提交框', payload: suggestion }],
-    };
-  }
-  if (wantsAnalysis) {
-    return { text: buildAgentAnalysis(repo, state.terminal.worktree ? null : commit) };
-  }
-  if (/文件|变更|paths?/i.test(text)) {
-    const files = commit ? commit.files : inputFiles;
-    if (!files.length) return { text: '当前上下文里没有变更文件。' };
-    const lines = files.map((file) => `• \`${file.path}\`${commit ? '' : ` (${file.status})`}`);
-    return { text: `当前上下文（${contextText}）涉及 ${files.length} 个文件：\n\n${lines.join('\n')}` };
-  }
-  if (/skill|模式|加载/i.test(text)) {
-    const mode = state.terminal.modes[tab];
-    const loaded = skillsForMode(mode);
-    return {
-      text: `当前是 ${MODES[mode].label}模式，固定加载的 skills：\n\n${loaded.length ? loaded.map((skill) => `• \`${skill}\``).join('\n') : '（无）'}\n\n可以在终端右上角的齿轮里调整，也可以切换模式。每个 agent 标签页维护自己的模式。`,
-    };
-  }
-  if (commit) {
-    return {
-      text: `${label} 已读取 ${contextText} 的上下文：${commit.subject}。\n\n可以继续问我：\n• 这个提交的调用链与影响范围\n• 哪些测试值得补\n• 如何拆成更清晰的提交\n\n当前上下文：${commit.files.length} 个文件。`,
-    };
-  }
-  return {
-    text: `${label} 已准备好。当前上下文是 ${contextText}。\n\n可以让我阅读代码、解释提交，或根据工作区 diff 起草提交信息。`,
-  };
-}
-
-function sendTerminalInput() {
-  const repo = currentRepo();
-  const input = $('#termInput');
-  if (!repo || !input) return;
-  const text = input.value.trim();
-  if (!text) return;
-  const tab = state.terminal.tab;
-  const key = `${repo.id}:${tab}`;
-  const session = ensureSession(repo, tab);
-  state.terminal.inputDrafts[key] = '';
-  input.value = '';
-
-  if (tab === 'terminal') {
-    handleShellCommand(text, repo, session);
-    renderTerminal({ focus: true, forceBottom: true });
-    return;
-  }
-
-  session.push({ role: 'user', text });
-  state.terminal.thinking[key] = true;
-  renderTerminal({ focus: true, forceBottom: true });
-
-  setTimeout(() => {
-    state.terminal.thinking[key] = false;
-    const reply = buildAgentReply(tab, text, repo);
-    session.push({ role: 'agent', text: reply.text, actions: reply.actions });
-    if (isTerminalSessionActive(key)) renderTerminal({ focus: true });
-  }, 620 + Math.random() * 420);
+  if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
 /* ============================================================== popovers */
@@ -4035,50 +3616,6 @@ function toggleHistoryPopover(anchor) {
   const repo = currentRepo();
   if (!repo) return;
   showPopover(anchor, 'history', buildHistoryPopover(repo), 330);
-}
-
-function buildSkillsPopover() {
-  const skillsOn = state.terminal.skills.size;
-  const pluginsOn = state.terminal.plugins.size;
-  return `
-    <div class="skills-head">
-      ${icon('gear')}
-      <span class="pop-title">Agent 配置</span>
-      <span class="skills-count">${skillsOn} skills · ${pluginsOn} plugins</span>
-    </div>
-    <div class="hist-label">固定 skills</div>
-    <div class="skills-list">
-      ${SKILLS.map((skill) => `
-        <label class="skill-row">
-          <span class="check-wrap">
-            <input type="checkbox" data-skill="${skill.id}" ${state.terminal.skills.has(skill.id) ? 'checked' : ''}>
-            <span class="check-box">${icon('check')}</span>
-          </span>
-          <span class="skill-text">
-            <span class="skill-name">${esc(skill.name)}</span>
-            <span class="skill-desc">${esc(skill.desc)}</span>
-          </span>
-        </label>`).join('')}
-    </div>
-    <div class="skills-subhead">固定 plugins</div>
-    <div class="skills-list plugins">
-      ${PLUGINS.map((plugin) => `
-        <label class="skill-row">
-          <span class="check-wrap">
-            <input type="checkbox" data-plugin="${plugin.id}" ${state.terminal.plugins.has(plugin.id) ? 'checked' : ''}>
-            <span class="check-box">${icon('check')}</span>
-          </span>
-          <span class="skill-text">
-            <span class="skill-name">${esc(plugin.name)}</span>
-            <span class="skill-desc">${esc(plugin.desc)}</span>
-          </span>
-        </label>`).join('')}
-    </div>
-    <div class="pop-foot">${icon('info')} 按模式注入 pi / Codex / Claude 会话</div>`;
-}
-
-function toggleSkillsPopover(anchor) {
-  showPopover(anchor, 'skills', buildSkillsPopover(), 320);
 }
 
 /* ============================================================== toasts */
@@ -4305,10 +3842,9 @@ function startScan() {
 function selectRepo(id) {
   const repo = repoById(id);
   if (!repo || state.excluded.has(id) || id === state.selectedRepoId) return;
-  captureTerminalInput();
   closePopover();
-  state.genToken += 1;
-  state.aiBusy = false;
+  resetTerminalTabs();
+  if (state.terminal.open) ensureTerminalTab();
   state.selectedRepoId = id;
   state.selectedHash = repo.commits[0]?.hash || null;
   state.selectedFile = 0;
@@ -4319,8 +3855,6 @@ function selectRepo(id) {
   state.authorFilter = 'all';
   state.dateFilter = 'all';
   state.worktreeFile = repo.workingChanges[0]?.path || null;
-  state.terminal.worktree = false;
-  state.terminal.contextHash = state.selectedHash;
   const commitSearch = $('#commitSearch');
   if (commitSearch) commitSearch.value = '';
   renderAll();
@@ -4336,8 +3870,6 @@ function selectCommit(hash, options = {}) {
   if (!commit) return;
   state.selectedHash = hash;
   state.selectedFile = 0;
-  state.terminal.worktree = false;
-  state.terminal.contextHash = hash;
   renderCommitList();
   renderDetails();
   renderTerminal();
@@ -4366,8 +3898,6 @@ function refreshLog(reconcile = true, options = {}) {
         state.selectedFile = 0;
         selectionChanged = true;
       }
-      state.terminal.worktree = false;
-      state.terminal.contextHash = state.selectedHash;
     }
   }
   renderLogHeader();
@@ -4425,8 +3955,6 @@ function locateFileHistory(path) {
     const nextIndex = commit.files.findIndex((file) => file.path === path);
     if (nextIndex >= 0) state.selectedFile = nextIndex;
   }
-  state.terminal.worktree = false;
-  state.terminal.contextHash = state.selectedHash;
   renderLogHeader();
   renderCommitList();
   renderLogFooter();
@@ -4472,8 +4000,6 @@ function toggleExclusion(id) {
   storeSet('knit:excluded', [...state.excluded]);
 
   if (!wasExcluded && state.selectedRepoId === id) {
-    state.genToken += 1;
-    state.aiBusy = false;
     const remaining = activeRepos();
     if (remaining.length) {
       state.selectedRepoId = remaining[0].id;
@@ -4486,8 +4012,6 @@ function toggleExclusion(id) {
       state.authorFilter = 'all';
       state.dateFilter = 'all';
       state.worktreeFile = remaining[0].workingChanges[0]?.path || null;
-      state.terminal.worktree = false;
-      state.terminal.contextHash = state.selectedHash;
       const input = $('#commitSearch');
       if (input) input.value = '';
       renderAll();
@@ -4518,10 +4042,6 @@ function toggleExclusion(id) {
 function commitChanges() {
   const repo = currentRepo();
   if (!repo) return;
-  if (state.aiBusy) {
-    toast('agent 正在生成提交信息，请稍候', { tone: 'info' });
-    return;
-  }
   const input = $('#commitMessage');
   const message = input ? input.value.trim() : '';
   const files = checkedFiles(repo);
@@ -4580,17 +4100,8 @@ function commitChanges() {
   state.dateFilter = 'all';
   state.view = 'log';
   state.worktreeFile = repo.workingChanges[0]?.path || null;
-  state.terminal.worktree = false;
-  state.terminal.contextHash = newHash;
   const commitSearch = $('#commitSearch');
   if (commitSearch) commitSearch.value = '';
-  const sessionKey = `${repo.id}:${state.terminal.tab}`;
-  if (state.terminal.tab !== 'terminal' && state.terminal.sessions[sessionKey]) {
-    state.terminal.sessions[sessionKey].push({
-      role: 'system',
-      text: `已创建提交 ${newHash.slice(0, 7)} · ${files.length} 个文件`,
-    });
-  }
   sortedRepos.sort((a, b) => a.updatedMin - b.updatedMin || a.name.localeCompare(b.name));
   renderAll();
   const list = $('#commitList');
@@ -4939,29 +4450,13 @@ function bindEvents() {
 
   const terminal = $('#terminal');
   terminal.addEventListener('click', (event) => {
+    const closeButton = event.target.closest('[data-term-close]');
+    if (closeButton) {
+      closeTerminalTab(closeButton.dataset.termClose);
+      return;
+    }
     const tabButton = event.target.closest('[data-term-tab]');
-    if (tabButton) {
-      switchTerminalTab(tabButton.dataset.termTab);
-      return;
-    }
-    const modeButton = event.target.closest('[data-term-mode]');
-    if (modeButton) {
-      setTerminalMode(modeButton.dataset.termMode);
-      return;
-    }
-    const termAction = event.target.closest('[data-term-action]');
-    if (termAction) {
-      if (termAction.dataset.termAction === 'apply-message') {
-        const payload = decodeURIComponent(termAction.dataset.payload || '');
-        if (payload) setComposerText(payload, { toast: '已填入提交框' });
-      }
-    }
-  });
-  terminal.addEventListener('keydown', (event) => {
-    if (event.target.id === 'termInput' && event.key === 'Enter' && !event.isComposing) {
-      event.preventDefault();
-      sendTerminalInput();
-    }
+    if (tabButton) switchTerminalTab(tabButton.dataset.termTab);
   });
 
   $('#popoverRoot').addEventListener('click', (event) => {
@@ -4985,25 +4480,6 @@ function bindEvents() {
       if (commit) setComposerText(commit.subject);
     }
   });
-  $('#popoverRoot').addEventListener('change', (event) => {
-    const skillInput = event.target.closest('[data-skill]');
-    const pluginInput = event.target.closest('[data-plugin]');
-    if (skillInput) {
-      if (skillInput.checked) state.terminal.skills.add(skillInput.dataset.skill);
-      else state.terminal.skills.delete(skillInput.dataset.skill);
-      storeSet('knit:skills', [...state.terminal.skills]);
-    } else if (pluginInput) {
-      if (pluginInput.checked) state.terminal.plugins.add(pluginInput.dataset.plugin);
-      else state.terminal.plugins.delete(pluginInput.dataset.plugin);
-      storeSet('knit:plugins', [...state.terminal.plugins]);
-    } else {
-      return;
-    }
-    renderTerminal();
-    const count = $('.skills-count', $('#popoverRoot'));
-    if (count) count.textContent = `${state.terminal.skills.size} skills · ${state.terminal.plugins.size} plugins`;
-  });
-
   $('#modalRoot').addEventListener('click', (event) => {
     if (event.target.closest('[data-modal-close]')) {
       closeModal();
@@ -5063,6 +4539,11 @@ function bindEvents() {
       focusRepoSearch();
       return;
     }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'j') {
+      event.preventDefault();
+      toggleTerminal();
+      return;
+    }
     if ((event.metaKey || event.ctrlKey) && (event.key === '1' || event.key === '2')) {
       event.preventDefault();
       setView(event.key === '1' ? 'log' : 'changes');
@@ -5090,8 +4571,6 @@ function bindEvents() {
     storeSet('knit:drafts', state.drafts);
     storeSet('knit:history', state.history);
     storeSet('knit:excluded', [...state.excluded]);
-    storeSet('knit:skills', [...state.terminal.skills]);
-    storeSet('knit:plugins', [...state.terminal.plugins]);
   });
 }
 
@@ -5177,9 +4656,6 @@ function handleGlobalAction(event) {
     case 'open-terminal-at-commit':
       openTerminalAtCommit();
       break;
-    case 'analyze-commit':
-      analyzeCommit();
-      break;
     case 'file-history':
       locateFileHistory(target.dataset.path);
       break;
@@ -5195,25 +4671,22 @@ function handleGlobalAction(event) {
     case 'message-history':
       toggleHistoryPopover(target);
       break;
-    case 'generate-message':
-      generateCommitMessage();
-      break;
     case 'commit':
       commitChanges();
       break;
-    case 'toggle-terminal':
-      captureTerminalInput();
-      state.terminal.open = !state.terminal.open;
+    case 'open-terminal':
+      state.terminal.open = true;
+      ensureTerminalTab();
       renderTerminal();
       break;
-    case 'reset-session':
-      resetSession();
+    case 'new-terminal':
+      newTerminal();
       break;
-    case 'open-skills':
-      toggleSkillsPopover(target);
+    case 'clear-terminal':
+      clearTerminalTab();
       break;
-    case 'term-send':
-      sendTerminalInput();
+    case 'toggle-terminal':
+      toggleTerminal();
       break;
     case 'open-changes':
       setView('changes');
@@ -5283,7 +4756,6 @@ function renderAll() {
 }
 
 function init() {
-  state.terminal.domKey = '';
   bindEvents();
   renderAll();
 }

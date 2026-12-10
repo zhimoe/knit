@@ -227,7 +227,6 @@ button:focus-visible,
   min-height: 0;
   display: grid;
   grid-template-columns: 252px minmax(400px, 1fr) 5px var(--details-w, clamp(440px, 42vw, 660px));
-  border-bottom: 1px solid var(--line);
 }
 .pane-splitter {
   width: 5px;
