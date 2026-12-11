@@ -7,7 +7,7 @@
 import std/os
 
 when defined(windows):
-  import std/[strutils, winlean, widestrs]
+  import std/[algorithm, strutils, winlean, widestrs]
 else:
   import std/posix
 
@@ -133,10 +133,17 @@ when defined(windows):
     result.add '"'
 
   proc buildEnvBlock(env: openArray[(string, string)]): WideCString =
+    # Windows expects the environment block sorted by name (case-insensitive);
+    # an unsorted block can make child process initialization fail with
+    # STATUS_DLL_INIT_FAILED (0xC0000142).
+    var pairs: seq[(string, string)]
+    for pair in env:
+      if pair[0].len > 0:
+        pairs.add pair
+    pairs.sort(proc(a, b: (string, string)): int = cmpIgnoreCase(a[0], b[0]))
+
     var chars: seq[Utf16Char]
-    for (key, value) in env:
-      if key.len == 0:
-        continue
+    for (key, value) in pairs:
       let w = newWideCString(key & "=" & value)
       for i in 0 ..< w.len:
         chars.add w[i]
