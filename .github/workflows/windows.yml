@@ -93,7 +93,13 @@ jobs:
           if (Test-Path $reproDir) { Remove-Item -Recurse -Force $reproDir }
           New-Item -ItemType Directory -Force -Path $reproDir | Out-Null
           Copy-Item -Force ..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll "$reproDir\WebView2Loader.dll"
-          nim c -d:release --hints:off --path:../nimi/src -o:"$reproDir\repro.exe" scripts/repro_nimi_ipc.nim
+          # GCC 14 promotes incompatible-pointer-types to an error by
+          # default; nimi v0.8.0's clipboard binding passes NU16** where the
+          # C header declares const wchar_t**. Downgrade it for this CI build
+          # instead of patching the framework (see AGENTS.md rule 5).
+          nim c -d:release --hints:off --path:../nimi/src `
+            --passC:-Wno-error=incompatible-pointer-types `
+            -o:"$reproDir\repro.exe" scripts/repro_nimi_ipc.nim
           if ($LASTEXITCODE -ne 0) { throw "repro build failed ($LASTEXITCODE)" }
           $smokeFile = Join-Path $reproDir "repro-smoke.txt"
           $env:NIMI_SMOKE_OUT = $smokeFile
@@ -117,6 +123,7 @@ jobs:
           windres -O coff resources/knit.rc -o $resObj
           if ($LASTEXITCODE -ne 0) { throw "windres failed ($LASTEXITCODE)" }
           nim c -d:release -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
+            --passC:-Wno-error=incompatible-pointer-types `
             --passL:-Wl,--subsystem,windows --passL:-s --passL:"$resObj" `
             --hints:off --path:../nimi/src `
             -o:dist/knit-win64-portable/knit.exe src/main.nim
