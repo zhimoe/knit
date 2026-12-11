@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -134,3 +135,15 @@ jobs:
             NIMI_SMOKE_OUT="$SMOKE_OUT" xvfb-run -a dbus-run-session -- ./dist/knit --smoke
           cat "$SMOKE_OUT"
           grep -q "first_paint" "$SMOKE_OUT"
+
+      - name: Package & upload Linux binary
+        working-directory: knit
+        run: |
+          tar -C dist -czf dist/knit-linux-x64.tar.gz knit
+          ls -l dist/knit dist/knit-linux-x64.tar.gz
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: knit-linux-x64
+          path: knit/dist/knit-linux-x64.tar.gz

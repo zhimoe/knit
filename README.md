@@ -150,6 +150,27 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 
 ---
 
+## 发版（维护者）
+
+发版由 `.github/workflows/release.yml` 驱动，**任一平台测试失败都不会发布**：
+
+1. 同步修改四处版本号（`src/knit/env.nim`、`nimi.json`、`installer/knit.iss`、`resources/knit.rc`），提交并推送 `main`。
+2. 本地校验版本与 tag：
+   ```sh
+   ./scripts/check-version-tag.sh v0.7.0
+   ```
+3. 打 tag 并推送：
+   ```sh
+   git tag v0.7.0
+   git push origin v0.7.0
+   ```
+4. `Release` workflow 会先并行跑完三套完整门禁，再创建 GitHub Release：
+   - **单元/集成测试**：`tests/test_all.nim`（含 IPC 集成、真实临时仓库夹具）、`bun test`、`tsc --noEmit`、`check.sh`。
+   - **冒烟测试**：atomicArc IPC 压力、macOS WKWebView 真实窗口、Windows WebView2（MinGW + Zig 两种构建）、Linux WebKitGTK（xvfb）。
+   - **产物**：macOS DMG、Windows 便携 zip/exe/Inno 安装器、Linux tar.gz；Release 附带 `SHA256SUMS` 与自动生成的 release notes。
+
+tag 必须指向包含 workflow 与版本文件的提交；版本不一致时 `publish` 会直接失败。
+
 ## 快捷键
 
 | 快捷键 | 功能 |

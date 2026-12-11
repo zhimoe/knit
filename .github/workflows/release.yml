@@ -1,0 +1,77 @@
+name: Release
+
+# Tag-driven release:
+#   1. bump the four version SSOT files, commit and push to main
+#   2. git tag vX.Y.Z && git push origin vX.Y.Z
+#   3. this workflow runs the full macOS/Linux + Windows suites (unit,
+#      integration/IPC, platform smoke) and only then publishes the artifacts.
+#
+# The workflow file at the tagged commit is used, so the tag must include the
+# release workflow and the version files.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos-linux:
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    needs: [macos-linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag matches version SSOT
+        run: ./scripts/check-version-tag.sh "$GITHUB_REF_NAME"
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          VERSION="${TAG#v}"
+
+          FILES=()
+          while IFS= read -r -d '' file; do
+            FILES+=("$file")
+          done < <(find artifacts -type f \
+            \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name 'knit-linux-*.tar.gz' \) \
+            -print0)
+
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No release artifacts were downloaded; refusing to publish an empty release." >&2
+            exit 1
+          fi
+
+          sha256sum "${FILES[@]}" > SHA256SUMS
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" SHA256SUMS --clobber
+          else
+            gh release create "$TAG" "${FILES[@]}" SHA256SUMS \
+              --title "knit ${VERSION}" \
+              --generate-notes
+          fi
