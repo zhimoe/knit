@@ -49,6 +49,7 @@ when defined(windows):
     EXTENDED_STARTUPINFO_PRESENT = 0x00080000'i32
     CREATE_UNICODE_ENVIRONMENT = 0x00000400'i32
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016'u
+    STARTF_USESTDHANDLES = 0x00000100'i32
     INFINITE = 0xFFFFFFFF'i32
 
   proc createPseudoConsole(size: COORD, hInput, hOutput: Handle,
@@ -205,6 +206,12 @@ when defined(windows):
 
     var si = STARTUPINFOEXW()
     si.StartupInfo.cb = int32(sizeof(STARTUPINFOEXW))
+    # When the host's stdout/stderr are redirected (CI runners, GUI apps), a
+    # child created without STARTF_USESTDHANDLES inherits those redirected
+    # handles by value and writes there instead of to the pseudoconsole.
+    # Requesting STARTF_USESTDHANDLES with NULL handles keeps the child on the
+    # ConPTY; bInheritHandles stays FALSE, so nothing is inherited.
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES
     si.lpAttributeList = attrList
 
     var cmdLine = quoteWindowsArg(command)

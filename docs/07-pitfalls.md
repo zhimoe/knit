@@ -32,6 +32,7 @@
 - **终端必须用 PTY，不能用普通管道**：没有 TTY 时 shell 不打印提示符，行编辑、Ctrl-C、TUI 程序都会失效（看起来像“终端不可用”）。POSIX 用 `posix_openpt` + `fork`/`execve`，Windows 用 ConPTY。
 - **PTY 输出必须按原始字节传输**：不要先 `decodeProcessOutput` 再分块——跨块的 UTF-8 字符、ANSI/OSC 序列会被破坏。宿主只做 base64，xterm.js 负责解码与终端状态机。
 - **`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 的 `lpValue` 是 HPCON 值本身**：`UpdateProcThreadAttribute(..., PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, lpValue, sizeof(HPCON), ...)` 必须传 `cast[pointer](hpc)`，而不是 `addr hpc`。传栈地址会让 Windows 把该地址当成伪控制台句柄，子进程直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出；EchoCon 样例和 hcsshim 都直接传句柄值。
+- **ConPTY 子进程必须设 `STARTF_USESTDHANDLES` 且句柄留空**：宿主 stdout 被重定向时（CI runner、GUI 程序），不设该标志的子进程会按值继承父进程的标准句柄，输出直接写进宿主的 stdout，ConPTY 输出管道永远收不到数据。`STARTUPINFOEXW` 零初始化后设置 `dwFlags = STARTF_USESTDHANDLES`，`bInheritHandles` 保持 `FALSE`，子进程才会把标准句柄绑到伪控制台。
 - **ConPTY 的 PTY 侧管道在 `CreateProcess` 之后关闭**：文档要求 `CreatePseudoConsole` → `CreateProcess`（带 pseudoconsole attribute）→ `CloseHandle(inputRead/outputWrite)`，以便会话结束时 I/O 能检测到 broken channel。EchoCon 在 `CreatePseudoConsole` 后立即关闭也可（ConPTY 内部会 dup），关键是不要关闭调用方保留的 `inputWrite`/`outputRead`。
 - **ConPTY 子进程退出不会自动关闭输出管道**：`PeekNamedPipe` 在子进程退出后仍可能一直返回 0 数据，reader 线程永远读不到 EOF，`waitPty`/`closePty` 不会执行，Windows CI 会卡在终端测试直到超时。`readPty` 必须用 `WaitForSingleObject(processHandle, 0)` 观察子进程，退出后短暂 drain 再返回 `PtyEof`。
 - **传给 `CreateProcessW` 的环境块必须按变量名（大小写不敏感）排序**：Windows 使用有序环境块；未排序的自定义环境块可能让子进程在 DLL 初始化阶段直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出。`buildEnvBlock` 必须先排序再序列化。
