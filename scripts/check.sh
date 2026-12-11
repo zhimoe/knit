@@ -35,8 +35,15 @@ nim check "${COMMON[@]}" -d:knitNoLibgit2 -d:knitEmbedWeb src/main.nim
 echo "=== Nim static check [windows-amd64 cross] ==="
 nim check "${COMMON[@]}" --os:windows --cpu:amd64 -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 src/main.nim
 
+echo "=== Nim static check [linux-amd64 cross] ==="
+nim check "${COMMON[@]}" --os:linux --cpu:amd64 -d:knitNoLibgit2 -d:knitEmbedWeb src/main.nim
+
 echo "=== Nim static check [tests libgit2 + CLI-only] ==="
 nim check "${COMMON[@]}" -d:knitLibgit2 tests/test_all.nim
 nim check "${COMMON[@]}" -d:knitNoLibgit2 tests/test_all.nim
+
+echo "=== Nim static check [tests linux/windows cross] ==="
+nim check "${COMMON[@]}" --os:linux --cpu:amd64 -d:knitNoLibgit2 tests/test_all.nim
+nim check "${COMMON[@]}" --os:windows --cpu:amd64 -d:knitNoLibgit2 tests/test_all.nim
 
 echo "All static & type checks passed."

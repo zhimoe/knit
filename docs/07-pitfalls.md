@@ -65,6 +65,7 @@
 - **refs/HEAD 变更要刷新 Log**：内置终端里 `git commit/checkout/pull` 只改 `.git/HEAD` 与 refs，工作区可能毫无变化。`repo:changed` 必须识别 `.git/HEAD`、`.git/refs/**`、`.git/rebase-*` 并重新加载 Log/diff，否则侧栏分支已变、Log 仍停在旧历史。
 - **Rename 的暂存/放弃必须同时带 oldPath**：只传新路径会留下旧路径的 index 删除（`restore --staged b` 后变成 `D a` + `?? b`）。`Stage.files` / `Stage.discard` 对 `R/C` 条目必须同时传 `oldPath` 和 `path`。
 - **冲突结果写回要沿用原文件换行**：三栏合并内部用 LF 行工作，`writeResolution` 必须检测原冲突文件的 CRLF / 结尾换行并还原，否则 Windows 上解决一次 CRLF 冲突会把整个文件重写成 LF。
+- **跨平台静态检查必须覆盖 Linux/Windows 的 tests**：Linux 的 `Thread.sys` 是 distinct `SysThread`，不能直接传给 `pthread_detach`（需 cast）；Windows 下只用于 `when not defined(windows)` 分支的 import 会触发 `UnusedImport`。`check.sh` 已加入 `--os:linux/--os:windows tests/test_all.nim` 交叉检查，避免 CI 才发现。
 
 ---
 

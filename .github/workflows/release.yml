@@ -7,7 +7,7 @@ name: Release
 #      integration/IPC, platform smoke) and only then publishes the artifacts.
 #
 # The workflow file at the tagged commit is used, so the tag must include the
-# release workflow and the version files.
+# release workflow and the version files. Tags must point at a commit on main.
 
 on:
   push:
@@ -22,10 +22,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify tag version and mainline ancestry
+        run: |
+          set -euo pipefail
+          ./scripts/check-version-tag.sh "$GITHUB_REF_NAME"
+          git fetch --no-tags origin main
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+            echo "Release tags must point at a commit reachable from origin/main." >&2
+            exit 1
+          fi
+
   macos-linux:
+    needs: preflight
     uses: ./.github/workflows/ci.yml
 
   windows:
+    needs: preflight
     uses: ./.github/workflows/windows.yml
 
   publish:
@@ -33,14 +55,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Verify tag matches version SSOT
-        run: ./scripts/check-version-tag.sh "$GITHUB_REF_NAME"
-
       - name: Download platform artifacts
         uses: actions/download-artifact@v4
         with:

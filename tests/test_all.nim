@@ -1,4 +1,6 @@
-import std/[unittest, json, os, strutils, algorithm, tables, times, base64, atomics]
+import std/[unittest, json, os, strutils, algorithm, tables, times, base64]
+when not defined(windows):
+  import std/atomics
 
 import ../src/knit/[env, events, terminal, types, gitops, index, logger, store, services]
 import ./fixtures

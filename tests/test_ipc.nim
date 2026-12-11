@@ -2,16 +2,19 @@
 ## End-to-end IPC work procs: the exact JSON strings the page sends/gets,
 ## including the large-diff chunk protocol. No window is created.
 
-import std/[atomics, base64, json, locks, os, strutils, tables, unittest]
+import std/[atomics, json, os, strutils, unittest]
 
 import nimi
 
-import ../src/knit/[events, gitops, services]
+import ../src/knit/[gitops, services]
 import ./fixtures
 
 var registered = false
 
 when not defined(windows):
+  import std/[base64, locks, tables]
+  import ../src/knit/events
+
   var termObsLock: Lock
   var termOutputs: Table[string, string]
   var termExited: Table[string, bool]

@@ -169,7 +169,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
    - **冒烟测试**：atomicArc IPC 压力、macOS WKWebView 真实窗口、Windows WebView2（MinGW + Zig 两种构建）、Linux WebKitGTK（xvfb）。
    - **产物**：macOS DMG、Windows 便携 zip/exe/Inno 安装器、Linux tar.gz；Release 附带 `SHA256SUMS` 与自动生成的 release notes。
 
-tag 必须指向包含 workflow 与版本文件的提交；版本不一致时 `publish` 会直接失败。
+tag 必须指向 `main` 上包含 workflow 与版本文件的提交；`preflight` 会同时校验 tag/版本一致性与 mainline 祖先关系，未通过则不会开始构建。
 
 ## 快捷键
 

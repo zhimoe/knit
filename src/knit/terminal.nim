@@ -60,8 +60,10 @@ proc detachThread(thread: var Thread[TerminalJob]) =
     if thread.sys != 0:
       discard closeHandle(thread.sys)
   else:
-    if thread.sys != 0:
-      discard pthread_detach(thread.sys)
+    if cast[uint](thread.sys) != 0:
+      # `Thread.sys` is `Pthread` on macOS but a distinct `SysThread` on
+      # Linux; a bit cast keeps the same pthread_t value on both.
+      discard pthread_detach(cast[Pthread](thread.sys))
 
 proc stopAll*(): int =
   ## Window close: every terminal process must go with it.
