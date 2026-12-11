@@ -185,9 +185,13 @@ when defined(windows):
     discard initializeProcThreadAttributeList(nil, 1, 0, addr attrSize)
     attrList = alloc0(max(1, attrSize.int))
     let initOk = initializeProcThreadAttributeList(attrList, 1, 0, addr attrSize) != 0
+    # PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE expects `lpValue` to *be* the HPCON
+    # value, not a pointer to it (see the EchoCon sample and hcsshim). Passing
+    # `addr hpc` makes Windows treat that stack address as a pseudoconsole
+    # handle; the child then dies with 0xC0000142 (STATUS_DLL_INIT_FAILED).
     if not initOk or
         updateProcThreadAttribute(attrList, 0,
-          PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, addr hpc,
+          PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, cast[pointer](hpc),
           SIZE_T(sizeof(HPCON)), nil, nil) == 0:
       if initOk:
         deleteProcThreadAttributeList(attrList)
