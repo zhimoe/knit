@@ -31,6 +31,7 @@
 - **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](file:///Users/zhimoe/code/knit/src/knit/store.nim)）。
 - **终端必须用 PTY，不能用普通管道**：没有 TTY 时 shell 不打印提示符，行编辑、Ctrl-C、TUI 程序都会失效（看起来像“终端不可用”）。POSIX 用 `posix_openpt` + `fork`/`execve`，Windows 用 ConPTY。
 - **PTY 输出必须按原始字节传输**：不要先 `decodeProcessOutput` 再分块——跨块的 UTF-8 字符、ANSI/OSC 序列会被破坏。宿主只做 base64，xterm.js 负责解码与终端状态机。
+- **ConPTY 子进程退出不会自动关闭输出管道**：`PeekNamedPipe` 在子进程退出后仍可能一直返回 0 数据，reader 线程永远读不到 EOF，`waitPty`/`closePty` 不会执行，Windows CI 会卡在终端测试直到超时。`readPty` 必须用 `WaitForSingleObject(processHandle, 0)` 观察子进程，退出后短暂 drain 再返回 `PtyEof`。
 - **PTY 输入必须分块并串行发送**：`xterm.onData` 在大粘贴时会一次给出整段文本；直接发送会超过 256 KB 限制，且 nimi 工作池并发处理 `Term.write` 会打乱按键顺序。前端按 48 KB 分块，并在每个标签内用 Promise 链串行调用；`term:started` 之前的按键留在 `pendingInput`。
 - **PTY 会话退出后必须 `waitpid`/`WaitForSingleObject` 回收**：只关闭 master/伪控制台不够，否则 macOS/Windows 会留下僵尸或泄漏句柄。
 - **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再关闭 PTY/进程句柄；`Term.write`/`resize`/`stop` 也必须在同一把锁内调用 `PtyProcess`，否则会命中已被读线程 `deallocShared` 的指针。`stopPty` 只发信号并置 `closed`，**不能**关闭读线程正在 `select`/`ReadFile` 的 fd/管道句柄（[terminal.nim](file:///Users/zhimoe/code/knit/src/knit/terminal.nim)、[pty.nim](file:///Users/zhimoe/code/knit/src/knit/pty.nim)）。

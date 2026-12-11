@@ -13,7 +13,7 @@ permissions:
 jobs:
   windows-smoke:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout knit
         uses: actions/checkout@v4
@@ -79,6 +79,7 @@ jobs:
       - name: Run Nim unit tests on real Windows (--mm:atomicArc)
         working-directory: knit
         shell: pwsh
+        timeout-minutes: 10
         run: |
           git config --global user.name "knit-ci"
           git config --global user.email "ci@knit.local"

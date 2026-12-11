@@ -23,6 +23,7 @@ type
       inputWrite*: Handle
       outputRead*: Handle
       closed*: bool
+      exitGrace*: int        ## polls after child exit before reporting EOF
     else:
       masterFd*: cint
       pid*: Pid
@@ -292,8 +293,20 @@ proc readPty*(p: PtyProcess, buf: pointer, len: int, timeoutMs = 100): int =
     if peekNamedPipe(p.outputRead, nil, 0, nil, addr avail, nil) == false:
       return PtyEof
     if avail <= 0:
+      # ConPTY keeps the output pipe open until ClosePseudoConsole, so a
+      # broken-pipe EOF never arrives. Watch the child instead; after it exits
+      # allow a short grace for the final bytes, then report EOF so
+      # streamTerminal can call waitPty/closePty and release the reader.
+      if waitForSingleObject(p.processHandle, 0) == 0:
+        if p.exitGrace < 5:
+          inc p.exitGrace
+          sleep(10)
+          return PtyTimeout
+        return PtyEof
+      p.exitGrace = 0
       sleep(10)
       return PtyTimeout
+    p.exitGrace = 0
     let want = min(len.int32, avail)
     var got: int32
     if readFile(p.outputRead, buf, want, addr got, nil) == 0 or got <= 0:
