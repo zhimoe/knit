@@ -139,6 +139,12 @@ proc readRepo*(path: string): string =
     return errEnvelope("notRepo", "这个目录不是 git 仓库")
   ""
 
+proc shelfDir*(repoPath: string): string =
+  ## `<git-dir>/knit/shelf`: patches exported by Knit, visible in the Shelf view.
+  let gitDir = gitDirOf(repoPath)
+  let base = if gitDir.len > 0: gitDir else: repoPath / ".git"
+  base / "knit" / "shelf"
+
 var tokenCounterLock: Lock
 var tokenCounter = 0
 initLock(tokenCounterLock)

@@ -8,7 +8,7 @@ import { stagedFiles } from '../views/changes';
 import { hasConflictMarkers, type MergeChoice } from '../views/merge';
 import { renderCommandPalette, renderShelfStatPopover } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
-import { changeKey } from '../views/util';
+import { changeKey, filePaths } from '../views/util';
 import { $, type AppState, currentCommit, currentCommitIndex, diffKey, lsSet, selectedRepo, state, visibleCommitList } from '../state';
 import { closePopover, showPopover, toast } from '../ui-feedback';
 import {
@@ -48,6 +48,7 @@ import {
   removeExtraRoot,
   rescan,
   selectRepo,
+  stepDiffChange,
   stepDiffFile,
   switchTab,
 } from './loader';
@@ -111,6 +112,22 @@ import {
   openRepoContextMenu,
   runCommandAction,
 } from './actions';
+
+const quickJumpRows = (): HTMLElement[] =>
+  Array.from(document.querySelectorAll<HTMLElement>('#repoList .repo-row[data-repo]'));
+
+const paintRepoCursor = (scroll = false): void => {
+  const rows = quickJumpRows();
+  if (!rows.length) return;
+  const idx = Math.max(0, Math.min(state.repoCursor, rows.length - 1));
+  state.repoCursor = idx;
+  rows.forEach((row, i) => row.classList.toggle('kbdcursor', i === idx));
+  if (scroll) rows[idx]?.scrollIntoView({ block: 'nearest' });
+};
+
+const clearRepoCursor = (): void => {
+  quickJumpRows().forEach((row) => row.classList.remove('kbdcursor'));
+};
 
 export function bindEvents(): void {
   // Unified right-click context menus (commits, changes files, sidebar repos)
@@ -181,7 +198,9 @@ export function bindEvents(): void {
 
     if (target.id === 'repoSearch') {
       state.query = (target as HTMLInputElement).value;
+      state.repoCursor = 0;
       renderSidebarOnly();
+      paintRepoCursor();
       return;
     }
     if (target.id === 'cmdPaletteInput') {
@@ -277,6 +296,12 @@ export function bindEvents(): void {
     }
   });
 
+  document.addEventListener('focusout', (event) => {
+    if ((event.target as HTMLElement | null)?.id === 'repoSearch') {
+      clearRepoCursor();
+    }
+  });
+
   document.addEventListener('change', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
@@ -297,13 +322,17 @@ export function bindEvents(): void {
     if (check) {
       const key = check.dataset.check ?? '';
       const file = state.changes.find((f) => changeKey(f) === key);
-      if (file) void stageFilesBatch([file.path], check.checked);
+      if (file) void stageFilesBatch(filePaths(file), check.checked);
       return;
     }
     if (target.id === 'selectAllChanges') {
       const checked = (target as HTMLInputElement).checked;
       const paths = Array.from(
-        new Set(state.changes.filter((f) => (checked ? f.group === 'unstaged' : f.group === 'staged')).map((f) => f.path)),
+        new Set(
+          state.changes
+            .filter((f) => (checked ? f.group === 'unstaged' : f.group === 'staged'))
+            .flatMap((f) => filePaths(f)),
+        ),
       );
       if (paths.length) void stageFilesBatch(paths, checked);
       return;
@@ -1197,6 +1226,52 @@ export function bindEvents(): void {
     // capture handler above is allowed to intercept.
     if (inTerminal) return;
 
+    // Alt+↓ / Alt+↑ jumps between changed blocks without touching commit or
+    // file navigation.
+    if (event.altKey && !inInput && !state.modal && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      event.preventDefault();
+      stepDiffChange(event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+
+    // ⌘P quick jump: type to filter, ↑/↓ to move, Enter to switch.
+    if (target?.id === 'repoSearch') {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const rows = quickJumpRows();
+        if (rows.length) {
+          event.preventDefault();
+          state.repoCursor =
+            event.key === 'ArrowDown'
+              ? Math.min(state.repoCursor + 1, rows.length - 1)
+              : Math.max(state.repoCursor - 1, 0);
+          paintRepoCursor(true);
+        }
+        return;
+      }
+      if (event.key === 'Enter') {
+        const rows = quickJumpRows();
+        const path = rows[state.repoCursor]?.dataset.repo;
+        if (path) {
+          event.preventDefault();
+          state.query = '';
+          state.repoCursor = 0;
+          (target as HTMLInputElement).value = '';
+          (target as HTMLInputElement).blur();
+          void selectRepo(path);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        state.query = '';
+        state.repoCursor = 0;
+        (target as HTMLInputElement).value = '';
+        renderSidebarOnly();
+        (target as HTMLInputElement).blur();
+        return;
+      }
+    }
+
     if (meta && event.key.toLowerCase() === 'p') {
       event.preventDefault();
       if (state.sidebarCollapsed) {
@@ -1205,8 +1280,10 @@ export function bindEvents(): void {
         applySidebarCollapsed();
       }
       const input = document.getElementById('repoSearch') as HTMLInputElement | null;
+      state.repoCursor = 0;
       input?.focus();
       input?.select();
+      paintRepoCursor();
       return;
     }
 

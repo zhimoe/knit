@@ -68,6 +68,8 @@ type
     newNo*: int
     text*: string
     hl*: seq[HlRange]       ## docs/02 §3.5: at most one range per row
+    cr*: bool               ## this source line ended with CRLF
+    noEol*: bool            ## this source line is the last line and has no newline
 
   Hunk* = object
     header*: string         ## the original `@@ … @@ context` line
@@ -114,7 +116,7 @@ type
 
   ShelfItem* = object
     id*: string
-    kind*: string           ## "patch" | "stash"
+    kind*: string           ## "patch" | "stash" | "snapshot"
     name*: string
     subtitle*: string
     path*: string
@@ -517,6 +519,10 @@ proc toJson*(row: DiffRow): JsonNode =
   if row.newNo > 0:
     result["newNo"] = %row.newNo
   result["text"] = %row.text
+  if row.cr:
+    result["cr"] = %true
+  if row.noEol:
+    result["noEol"] = %true
   if row.hl.len > 0:
     var arr = newJArray()
     for (start, length) in row.hl:

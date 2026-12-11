@@ -54,6 +54,10 @@ export interface DiffRow {
   oldNo?: number;
   newNo?: number;
   text: string;
+  /** Source line ended with CRLF (patch reconstruction must preserve it). */
+  cr?: boolean;
+  /** Source line is the last line and has no trailing newline. */
+  noEol?: boolean;
   hl?: [number, number][];
 }
 
@@ -106,7 +110,7 @@ export interface MergeState {
 
 export interface ShelfItem {
   id: string;
-  kind: 'patch' | 'stash';
+  kind: 'patch' | 'stash' | 'snapshot';
   name: string;
   subtitle: string;
   path: string;
@@ -184,6 +188,9 @@ export type RepoOpState = '' | 'merge' | 'cherry-pick' | 'revert';
 export interface ChangesResult {
   files: FileEntry[];
   opState?: RepoOpState;
+  rebaseInProgress?: boolean;
+  rebaseMsgNum?: number;
+  rebaseEnd?: number;
   ms: number;
 }
 

@@ -70,8 +70,17 @@ proc parseUnifiedDiff*(raw: string): seq[DiffFile] =
       sawBinary = false
     inHunk = false
 
-  for rawLine in raw.splitLines():
+  # Split on LF (not `splitLines`) so CRLF line endings survive; the CR flag is
+  # carried on each hunk row and the page re-emits it when building patches.
+  var rawLines = raw.split('\n')
+  if rawLines.len > 0 and rawLines[^1].len == 0:
+    rawLines.setLen(rawLines.len - 1)
+  for rawLine in rawLines:
     var line = rawLine
+    var hadCr = false
+    if line.len > 0 and line[^1] == '\r':
+      hadCr = true
+      line.setLen(line.len - 1)
     if line.startsWith("diff --git "):
       if inHunk:
         current.hunks.add hunk
@@ -92,7 +101,7 @@ proc parseUnifiedDiff*(raw: string): seq[DiffFile] =
       if line.len > 0 and line[0] in {'+', '-', ' '}:
         var row = DiffRow(t: (
           if line[0] == '+': "add" elif line[0] == '-': "del" else: "ctx"),
-          text: line[1 .. ^1])
+          text: line[1 .. ^1], cr: hadCr)
         case line[0]
         of '+':
           row.newNo = newLine
@@ -112,7 +121,10 @@ proc parseUnifiedDiff*(raw: string): seq[DiffFile] =
         hunk.rows.add row
         continue
       elif line.startsWith("\\"):
-        continue               # "\ No newline at end of file"
+        # "\ No newline at end of file": the marker applies to the line above.
+        if inHunk and hunk.rows.len > 0:
+          hunk.rows[^1].noEol = true
+        continue
       else:
         # End of hunk (next file / header). Fall through to header handling
         # after committing the hunk.

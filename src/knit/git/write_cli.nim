@@ -1,6 +1,6 @@
 ## Git CLI write operations: stage, patch, discard, commit, reset, cherry-pick, revert, stash.
 
-import std/[monotimes, os, strutils, tables, times]
+import std/[monotimes, os, sets, strutils, times]
 
 import ../types
 import ./runner
@@ -30,7 +30,14 @@ proc resetTo*(repoPath, rev, mode: string): GitResult =
     return GitResult(code: -1, error: "不支持的 reset 模式：" & mode)
   bookmarkBefore(repoPath, "reset-" & mode)
   if mode == "hard":
-    discard createStashSnapshot(repoPath, "knit:before-reset-hard")
+    # Untracked files survive `reset --hard`; only tracked/staged changes need
+    # the snapshot. Refuse rather than destroy them if the snapshot fails.
+    let dirty = runGit(repoPath,
+      ["status", "--porcelain", "--untracked-files=no"], okCodes = @[0, 128])
+    if dirty.code == 0 and dirty.output.strip().len > 0:
+      if createStashSnapshot(repoPath, "knit:before-reset-hard").len == 0:
+        return GitResult(code: -1,
+          error: "无法创建安全快照，已取消 reset --hard")
   runGit(repoPath, ["reset", "--" & mode, rev], timeoutMs = 120_000, retryLock = true)
 
 proc addFile*(repoPath, path: string): GitResult =
@@ -72,7 +79,9 @@ proc applyWorkdirPatch*(repoPath, patch: string, reverse = true): GitResult =
   ## Apply/reverse a hunk or line-level patch directly on the working tree.
   if patch.strip().len == 0:
     return GitResult(code: 0)
-  discard createStashSnapshot(repoPath, "knit:before-discard-hunk")
+  if createStashSnapshot(repoPath, "knit:before-discard-hunk").len == 0:
+    return GitResult(code: -1,
+      error: "无法创建安全快照（工作区可能已无改动），已取消丢弃")
   var args = @["apply", "--whitespace=nowarn"]
   if reverse:
     args.add "--reverse"
@@ -80,69 +89,93 @@ proc applyWorkdirPatch*(repoPath, patch: string, reverse = true): GitResult =
   result = runGit(repoPath, args, stdin = patch, timeoutMs = 120_000)
 
 proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
-  ## Guarded by the UI: snapshots tracked changes before restoring, and removes
-  ## selected untracked / newly-staged files safely within the repository root.
+  ## Guarded by the UI: snapshots tracked changes before restoring. Paths that
+  ## exist in HEAD are restored from HEAD (this also handles staged deletions
+  ## and rename pairs); staged new files are removed from index + worktree;
+  ## untracked files are removed from disk.
   if paths.len == 0:
     return GitResult(code: 0)
-  discard createStashSnapshot(repoPath, "knit:discard-snapshot")
-  var lsArgs = @["ls-files", "-z", "--"]
-  lsArgs.add paths
-  let tRes = runGit(repoPath, lsArgs, okCodes = @[0, 1])
-  var trackedSet: Table[string, bool]
-  if tRes.code == 0:
-    for p in tRes.output.split('\0'):
-      if p.len > 0:
-        trackedSet[p] = true
-  var tracked: seq[string]
-  var untracked: seq[string]
-  for p in paths:
-    if trackedSet.hasKey(p):
-      tracked.add p
-    else:
-      untracked.add p
-  result = GitResult(code: 0)
-  if tracked.len > 0:
-    # Unstage if staged, then check which files remain tracked in HEAD/index.
-    if hasHeadCommit(repoPath):
-      var unstageArgs = @["restore", "--staged", "--"]
-      unstageArgs.add tracked
-      discard runGit(repoPath, unstageArgs, timeoutMs = 60_000, okCodes = @[0, 1, 128])
-    else:
-      var rmArgs = @["rm", "--cached", "-f", "--"]
-      rmArgs.add tracked
-      discard runGit(repoPath, rmArgs, timeoutMs = 60_000, okCodes = @[0, 1, 128])
-    var afterArgs = @["ls-files", "-z", "--"]
-    afterArgs.add tracked
-    let afterRes = runGit(repoPath, afterArgs, okCodes = @[0, 1])
-    var stillTrackedSet: Table[string, bool]
-    if afterRes.code == 0:
-      for p in afterRes.output.split('\0'):
-        if p.len > 0:
-          stillTrackedSet[p] = true
-    var stillTracked: seq[string]
-    for p in tracked:
-      if stillTrackedSet.hasKey(p):
-        stillTracked.add p
-      else:
-        untracked.add p
-    if stillTracked.len > 0:
-      var args = @["restore", "--worktree", "--"]
-      args.add stillTracked
-      result = runGit(repoPath, args, timeoutMs = 120_000, retryLock = true)
-      if result.code != 0:
-        return
-  for p in untracked:
-    if p.len == 0 or p.isAbsolute or ".." in p.replace('\\', '/').split('/'):
-      continue
+  let hasHead = hasHeadCommit(repoPath)
+  var validated: seq[tuple[p, full: string]]
+  for rawPath in paths:
+    let p = rawPath.replace('\\', '/')
+    if p.len == 0 or p.isAbsolute or ".." in p.split('/'):
+      return GitResult(code: -1, error: "拒绝操作仓库之外的路径")
     let full = normalizedPath(repoPath / p)
-    if isPathUnder(full, repoPath):
-      try:
-        if fileExists(full):
-          removeFile(full)
-        elif dirExists(full):
-          removeDir(full)
-      except CatchableError as e:
-        return GitResult(code: -1, error: e.msg)
+    if not isPathUnder(full, repoPath):
+      return GitResult(code: -1, error: "拒绝操作仓库之外的路径")
+    validated.add (p, full)
+
+  var pathArgs: seq[string]
+  for t in validated:
+    pathArgs.add t.p
+  var headSet = initHashSet[string]()
+  if hasHead and pathArgs.len > 0:
+    let headRes = runGit(repoPath,
+      @["ls-tree", "-r", "-z", "--name-only", "HEAD", "--"] & pathArgs,
+      timeoutMs = 30_000)
+    if headRes.code == 0:
+      for p in headRes.output.split('\0'):
+        if p.len > 0:
+          headSet.incl p
+  var indexSet = initHashSet[string]()
+  if pathArgs.len > 0:
+    let indexRes = runGit(repoPath, @["ls-files", "-z", "--"] & pathArgs,
+                          okCodes = @[0, 1], timeoutMs = 30_000)
+    if indexRes.code == 0:
+      for p in indexRes.output.split('\0'):
+        if p.len > 0:
+          indexSet.incl p
+
+  var trackedHead, stagedNew, untracked: seq[string]
+  for t in validated:
+    if headSet.contains(t.p):
+      trackedHead.add t.p
+    elif indexSet.contains(t.p):
+      stagedNew.add t.p
+    else:
+      untracked.add t.p
+
+  # Refuse nested repositories and directories that still contain tracked
+  # files before mutating anything (discard must only delete untracked paths).
+  for t in validated:
+    if headSet.contains(t.p) or not dirExists(t.full):
+      continue
+    if dirExists(t.full / ".git") or fileExists(t.full / ".git"):
+      return GitResult(code: -1, error: "拒绝删除嵌套 Git 仓库：" & t.p)
+    let trackedUnder = runGit(repoPath, ["ls-files", "-z", "--", t.p],
+                              okCodes = @[0, 1], timeoutMs = 30_000)
+    if trackedUnder.code == 0 and trackedUnder.output.len > 0:
+      return GitResult(code: -1, error: "拒绝删除包含已跟踪文件的目录：" & t.p)
+
+  if hasHead and (trackedHead.len > 0 or stagedNew.len > 0):
+    # A tracked discard must never proceed without its safety snapshot.
+    if createStashSnapshot(repoPath, "knit:discard-snapshot").len == 0:
+      return GitResult(code: -1,
+        error: "无法创建安全快照（工作区可能已无改动），已取消放弃更改")
+
+  result = GitResult(code: 0)
+  if trackedHead.len > 0:
+    let restored = runGit(repoPath, @["checkout", "HEAD", "--"] & trackedHead,
+                          timeoutMs = 120_000, retryLock = true)
+    if restored.code != 0:
+      return restored
+  if stagedNew.len > 0:
+    let unstaged = runGit(repoPath, @["rm", "--cached", "-f", "--"] & stagedNew,
+                          timeoutMs = 60_000)
+    if unstaged.code != 0:
+      return unstaged
+
+  for t in validated:
+    if headSet.contains(t.p):
+      continue
+    try:
+      if fileExists(t.full):
+        removeFile(t.full)
+      elif dirExists(t.full):
+        removeDir(t.full)
+    except CatchableError as e:
+      return GitResult(code: -1, error: e.msg)
 
 proc commitStaged*(repoPath, message: string, amend: bool,
                    noVerify = false): GitResult =
@@ -172,13 +205,32 @@ proc setGitIdentity*(repoPath, name, email: string, globalScope = false): GitRes
     return r1
   runGit(repoPath, ["config", scopeFlag, "user.email", cleanEmail], timeoutMs = 15_000)
 
+proc parentCount*(repoPath, hash: string): int =
+  ## Number of parents for `hash`; 0 when it cannot be resolved.
+  let res = runGit(repoPath, ["rev-list", "--parents", "-n", "1", hash])
+  if res.code != 0:
+    return 0
+  let parts = res.output.strip().splitWhitespace()
+  if parts.len == 0: 0 else: parts.len - 1
+
 proc cherryPick*(repoPath, hash: string): GitResult =
   bookmarkBefore(repoPath, "cherry-pick")
-  runGit(repoPath, ["cherry-pick", hash], timeoutMs = 120_000)
+  var args = @["cherry-pick"]
+  if parentCount(repoPath, hash) > 1:
+    # Merge commits need a mainline; use the first parent like GitHub/GitLab.
+    args.add "-m"
+    args.add "1"
+  args.add hash
+  runGit(repoPath, args, timeoutMs = 120_000)
 
 proc revertCommit*(repoPath, hash: string): GitResult =
   bookmarkBefore(repoPath, "revert")
-  runGit(repoPath, ["revert", "--no-commit", hash], timeoutMs = 120_000)
+  var args = @["revert", "--no-commit"]
+  if parentCount(repoPath, hash) > 1:
+    args.add "-m"
+    args.add "1"
+  args.add hash
+  runGit(repoPath, args, timeoutMs = 120_000)
 
 proc createPatch*(repoPath, hash, outDir: string): GitResult =
   runGit(repoPath, ["format-patch", "-1", hash, "-o", outDir],
@@ -248,6 +300,11 @@ proc cherryPickMany*(repoPath: string, hashes: seq[string]): GitResult =
       clean.add s
   if clean.len == 0:
     return GitResult(code: -1, error: "缺少要 cherry-pick 的提交")
+  for h in clean:
+    if parentCount(repoPath, h) > 1:
+      return GitResult(code: -1,
+        error: "批量 Cherry-pick 不支持 merge commit，请单独处理 " &
+               h[0 ..< min(7, h.len)])
   bookmarkBefore(repoPath, "cherry-pick")
   var args = @["cherry-pick"]
   args.add clean

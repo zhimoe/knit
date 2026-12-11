@@ -370,6 +370,11 @@ body.resizing-h .repo-row { cursor: col-resize; }
   box-shadow: 0 0 8px rgba(91,140,255,.4);
 }
 .repo-row:focus-visible { outline: 2px solid rgba(91,140,255,.55); outline-offset: -1px; }
+.repo-row.kbdcursor {
+  outline: 2px solid rgba(91,140,255,.55);
+  outline-offset: -1px;
+  background: var(--accent-dim);
+}
 .lang-square {
   width: 25px; height: 25px;
   flex: none;

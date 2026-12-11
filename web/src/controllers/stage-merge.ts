@@ -13,7 +13,7 @@ import {
   unresolvedCount,
   type MergeChoice,
 } from '../views/merge';
-import { changeKey } from '../views/util';
+import { changeKey, filePaths } from '../views/util';
 import { selectedRepo, state } from '../state';
 import { toast } from '../ui-feedback';
 import {
@@ -25,7 +25,7 @@ import {
   renderModal,
   report,
 } from '../render';
-import { refreshAfterWrite } from './loader';
+import { loadShelf, refreshAfterWrite } from './loader';
 
 export async function stageFilesBatch(paths: string[], staged: boolean): Promise<void> {
   const repo = selectedRepo();
@@ -158,11 +158,21 @@ export function openDiscardModal(): void {
 export async function confirmDiscard(): Promise<void> {
   const repo = selectedRepo();
   if (!repo || state.modal?.kind !== 'discard') return;
-  const paths = Array.from(new Set(state.modal.data.targets.map((f) => f.path)));
+  const files = state.modal.data.targets;
+  const paths = Array.from(new Set(files.flatMap((f) => filePaths(f))));
+  const hasTracked = files.some((f) => !f.untracked);
   closeModal();
   try {
     await api.discard(repo.path, paths);
-    toast(`已放弃 ${paths.length} 个文件的更改（快照已保存）`, 'success');
+    toast(
+      hasTracked
+        ? repo.head
+          ? `已放弃 ${files.length} 个文件的更改（快照已保存，可在 Shelf 恢复）`
+          : `已放弃 ${files.length} 个文件的更改（仓库尚无提交，未创建快照）`
+        : `已移除 ${files.length} 个未跟踪文件`,
+      'success',
+    );
+    await loadShelf();
     await refreshAfterWrite(false);
   } catch (error) {
     report(error);

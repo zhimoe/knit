@@ -126,7 +126,7 @@ git -C <repo> rebase --continue | --abort | --skip
 
 # 其余
 git -C <repo> cherry-pick <hash...> | --continue | --abort
-git -C <repo> revert --no-commit <hash>          # UI 里确认后再提交
+git -C <repo> revert --no-commit <hash>          # UI 确认后立即 revert --continue 生成回滚提交；merge commit 加 -m 1
 git -C <repo> reset --soft|--mixed|--hard <rev>  # hard 前自动 git stash create 快照
 git -C <repo> stash push -m <msg> ; stash list ; stash pop
 git -C <repo> format-patch -1 <hash> -o <dir>
@@ -176,7 +176,7 @@ git -C <repo> pull --rebase|--no-rebase        # 跟随仓库配置
 |---|---|
 | `reset --hard` | 先 `git stash create` 建快照（成功才执行），弹确认框显示将丢弃的文件数 |
 | `push --force` | 默认 **`--force-with-lease`**，且受保护分支（配置项，默认 `main`,`master`）直接禁用 |
-| 丢弃工作区改动 | 二次确认 + 自动快照进 Shelf |
+| 丢弃工作区改动 | 二次确认 + 自动快照 `refs/knit/snapshots`（Shelf 中可查看/应用/删除）；未跟踪文件不生成快照 |
 | `rebase`/`cherry-pick` | 开始前记录 `HEAD` 到 `reflog` 书签 `knit:before-<op>` |
 | `commit --amend` 已 push 的提交 | 提示「该提交已推送」 |
 | hook 执行中 | 显示「正在运行 pre-commit hook…」，允许取消（杀进程组） |

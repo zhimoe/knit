@@ -68,6 +68,7 @@ jobs:
         shell: pwsh
         run: |
           bun install --frozen-lockfile
+          bun test
           bun run build
           bunx -p typescript tsc --noEmit
           Set-Location ..

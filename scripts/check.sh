@@ -18,7 +18,7 @@ if [[ -z "$NIM_VER" || "$NIM_VER" != "$JSON_VER" || "$NIM_VER" != "$ISS_VER" || 
 fi
 
 echo "=== frontend build & TypeScript check ==="
-(cd web && bun install --frozen-lockfile && bun run build && bunx -p typescript tsc --noEmit)
+(cd web && bun install --frozen-lockfile && bun test && bun run build && bunx -p typescript tsc --noEmit)
 
 COMMON=(
   --hints:off

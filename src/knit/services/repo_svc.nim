@@ -219,9 +219,13 @@ proc changesWork(args: string, context: IpcCallContext): string =
         return errEnvelope("timeout", "已取消")
       let started = getMonoTime()
       let entries = statusEntries(path)
+      let rebase = rebaseState(path)
       var data = newJObject()
       data["files"] = toJson(entries)
       data["opState"] = %activeRepoOp(path)
+      data["rebaseInProgress"] = %rebase.inProgress
+      data["rebaseMsgNum"] = %rebase.msgNum
+      data["rebaseEnd"] = %rebase.endNum
       data["ms"] = %((getMonoTime() - started).inMilliseconds)
       result = limited(okEnvelope(data), "文件列表")
     except CatchableError as e:

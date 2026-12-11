@@ -136,6 +136,55 @@ suite "IPC: write path + cache refresh":
     let log = data("Log.list", %*{"path": repo, "limit": 5})
     check log["commits"][0]{"subject"}.getStr("") == "feat(ipc): test"
 
+  test "Commit.revert finishes the revert commit":
+    setup()
+    let repo = makeRepo("ipc-revert")
+    discard writeAndCommit(repo, "a.txt", "v1\n", "c1")
+    discard writeAndCommit(repo, "a.txt", "v2\n", "c2")
+    let before = runGit(repo, ["rev-list", "--count", "HEAD"]).output.strip()
+    discard data("Commit.revert", %*{"path": repo, "hash": headOf(repo)})
+    let after = runGit(repo, ["rev-list", "--count", "HEAD"]).output.strip()
+    check after == $(parseInt(before) + 1)
+    let subject = runGit(repo, ["log", "-1", "--format=%s"]).output.strip()
+    check subject.startsWith("Revert ")
+    check not fileExists(repo / ".git" / "REVERT_HEAD")
+
+  test "Commit.patch exports into the repo Shelf":
+    setup()
+    let repo = makeRepo("ipc-patch-shelf")
+    discard writeAndCommit(repo, "a.txt", "v1\n", "init")
+    discard writeAndCommit(repo, "a.txt", "v2\n", "edit")
+    let patch = data("Commit.patch", %*{"path": repo, "hash": headOf(repo)})
+    let file = patch{"file"}.getStr("")
+    check file.len > 0
+    check fileExists(file)
+    check "knit/shelf" in file.replace('\\', '/')
+    let items = data("Shelf.list", %*{"path": repo})
+    var found = false
+    for item in items:
+      if item{"kind"}.getStr("") == "patch" and item{"path"}.getStr("").endsWith(".patch"):
+        found = true
+    check found
+
+  test "Shelf lists discard snapshots and can restore them":
+    setup()
+    let repo = makeRepo("ipc-snapshot-shelf")
+    discard writeAndCommit(repo, "a.txt", "clean\n", "init")
+    writeFile(repo / "a.txt", "precious change\n")
+    discard data("Stage.discard", %*{"path": repo, "files": ["a.txt"]})
+    check readFile(repo / "a.txt") == "clean\n"
+
+    let items = data("Shelf.list", %*{"path": repo})
+    var snapshotId = ""
+    for item in items:
+      if item{"kind"}.getStr("") == "snapshot":
+        snapshotId = item{"id"}.getStr("")
+    check snapshotId.startsWith("refs/knit/snapshots/")
+    let stat = data("Shelf.stat", %*{"path": repo, "id": snapshotId})
+    check stat{"text"}.getStr("").len > 0
+    discard data("Shelf.apply", %*{"path": repo, "id": snapshotId, "pop": false})
+    check readFile(repo / "a.txt") == "precious change\n"
+
 suite "IPC: large diff chunk protocol":
   test "a diff above 240 KB returns a token and reassembles":
     setup()
@@ -187,6 +236,25 @@ suite "IPC: merge":
                                      "resolved": "resolved\n"})
     let unmerged = runGit(repo, ["diff", "--name-only", "--diff-filter=U"])
     check unmerged.output.strip().len == 0
+
+suite "IPC: rebase state":
+  test "Repo.changes exposes an in-progress rebase and its files":
+    setup()
+    let repo = makeRepo("ipc-rebase-state")
+    let base = writeAndCommit(repo, "x.txt", "base\n", "base")
+    let c1 = writeAndCommit(repo, "x.txt", "one\n", "c1")
+    discard writeAndCommit(repo, "x.txt", "two\n", "c2")
+    let rebase = runGit(repo, ["rebase", "--onto", base, c1])
+    check rebase.code != 0
+    let changes = data("Repo.changes", %*{"path": repo})
+    check changes{"rebaseInProgress"}.getBool(false)
+    check changes{"opState"}.getStr("") == ""
+    var conflicts = 0
+    for f in changes{"files"}:
+      if f{"conflict"}.getBool(false):
+        inc conflicts
+    check conflicts >= 1
+    discard runGit(repo, ["rebase", "--abort"])
 
 suite "IPC: console":
   test "console ring returns commands":

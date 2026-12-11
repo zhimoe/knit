@@ -419,6 +419,11 @@ select.field-input {
 .uni-row.line-selected .diff-code {
   box-shadow: inset 3px 0 0 var(--accent);
 }
+.diff-row.change-focus,
+.uni-row.change-focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 
 /* Multi-select commits & Compare Mode */
 .commit-row.multi-selected {

@@ -65,7 +65,7 @@
 - **远端同步、Clone/Init 与仓库管理**：顶栏 `Fetch --all --prune`、`Pull`（含 `↓N` 落后角标）、`Push`（含 `↑N` 领先角标）、`Pull --rebase`；侧栏一键 **Clone 远端仓库 / `git init` 新建仓库**；统一三标签弹窗管理 **分支 / Tags / Remotes**。
 - **可编辑三栏合并器**：`Yours / Result / Theirs` 三栏比例同步滚动，支持「自动解决 / 全部左边 / 全部右边」、逐块点选与自由编辑 Result（实时检测残留冲突标记）；二进制冲突提供一键保留 `Yours / Theirs`。
 - **Reflog 浏览器与交互式变基（Rebase -i）**：内置 `git reflog` 浏览器，误操作后可一键 `Soft / Mixed / Hard` 安全回退；`Rebase -i` 支持拖拽重排与 `pick / reword / squash / fixup / edit / drop`，遇冲突展示「继续 / 跳过 / 中止」横幅。
-- **可视化设置、Blame、Worktree、Shelf、Console 与安全护栏**：内置图形化设置弹窗（根目录、扫描深度、排除规则、编辑器、终端、受保护分支与危险操作确认）；逐行着色 `Blame`（`-M -C`）、独立目录 `Worktree`、Shelf 补丁箱、500 条环形 Git 耗时控制台，以及 `reset --hard` / 丢弃前自动快照保护。
+- **可视化设置、Blame、Worktree、Shelf、Console 与安全护栏**：内置图形化设置弹窗（根目录、扫描深度、排除规则、编辑器、终端、受保护分支与危险操作确认）；逐行着色 `Blame`（`-M -C`）、独立目录 `Worktree`、Shelf 补丁箱（补丁 / stash / 丢弃与 `reset --hard` 前的安全快照均可在 Shelf 恢复）、500 条环形 Git 耗时控制台。
 
 ### 4. 内置终端
 - 底部默认折叠为 38 px 精致页签条（`⌃J` / `Ctrl+J` 切换），在选中仓库的工作区启动系统 Shell。宿主使用真实 PTY（POSIX `posix_openpt` / Windows ConPTY），前端用 xterm.js 直接渲染并接收键盘输入，支持提示符、行编辑、Ctrl-C 与 TUI 程序；终端标签可新增、切换和关闭，每个标签是独立 PTY 会话。
@@ -159,8 +159,9 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 | `⌘1` – `⌘4` / `Ctrl+1` – `4` | 切换 `Log` / `Changes` / `Console` / `Shelf` 视图 |
 | `⌃J` / `Ctrl+J` | 展开 / 收起底部终端 |
 | `⌘↵` / `Ctrl+↵` | 在提交框中执行提交 |
-| `↑` / `↓` | 在 Log 提交列表中上下导航 |
+| `↑` / `↓` | 在 Log 提交列表中上下导航；在仓库搜索框中切换候选仓库（回车跳转） |
 | `←` / `→` | 在全页面 Diff 中切换上 / 下一个文件 |
+| `Alt+↑` / `Alt+↓` | 在 Diff 中跳到上 / 下一处变化 |
 | `Esc` | 退出全页面 Diff / Blame / 弹窗 / 气泡 |
 
 ---

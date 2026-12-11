@@ -603,7 +603,14 @@ export function renderChangesArea(): void {
     return;
   }
 
-  head.innerHTML = renderChangesHead({ repo, files: state.changes, opState: state.opState });
+  head.innerHTML = renderChangesHead({
+    repo,
+    files: state.changes,
+    opState: state.opState,
+    rebaseInProgress: Boolean(state.rebaseState?.inProgress),
+    rebaseMsgNum: state.rebaseState?.msgNum ?? 0,
+    rebaseEnd: state.rebaseState?.end ?? 0,
+  });
   treePanel.innerHTML = renderChangesTreePanel(state.changes, state.selectedChangeKey, state.worktreeCollapsed);
   const selectAll = document.getElementById('selectAllChanges') as HTMLInputElement | null;
   if (selectAll) {

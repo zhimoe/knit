@@ -156,8 +156,18 @@ proc revertWork(args: string, context: IpcCallContext): string =
         return bad
       let hash = optStr(node, "hash")
       discard context.isCancelled
+      var res: GitResult
       withWrite(path):
-        result = writeOk(revertCommit(path, hash))
+        res = revertCommit(path, hash)
+      if res.code == 0 and activeRepoOp(path) == "revert":
+        # `revert --no-commit` leaves the commit pending; the user already
+        # confirmed this action, so finish it with Git's generated message.
+        var cont: GitResult
+        withWrite(path):
+          cont = repoOpAction(path, "revert", "continue")
+        if cont.code != 0:
+          return gitError("git", cont)
+      result = writeOk(res)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -170,9 +180,9 @@ proc patchWork(args: string, context: IpcCallContext): string =
       if bad.len > 0:
         return bad
       let hash = optStr(node, "hash")
-      var outDir = optStr(node, "outDir")
-      if outDir.len == 0:
-        outDir = dataDir() / "patches"
+      # The UI labels this action "导出 Patch 到 Shelf"; write into the repo's
+      # Shelf directory so the result is immediately visible and applicable.
+      let outDir = shelfDir(path)
       createDir(outDir)
       discard context.isCancelled
       var res: GitResult

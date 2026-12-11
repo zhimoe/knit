@@ -58,7 +58,7 @@ CLI 子进程用 `--` 之外的超时兜底（fetch/push 默认 120 s，其余 3
 | `Repo.scan` | 池 | `{root, extraRoots[], globs[], depth=2}` | `{repos: Repo[], scanned, skipped, ms}` | 60 s |
 | `Repo.cached` | 池 | `{root}` | `{repos: Repo[]}`（index.json） | 5 s |
 | `Repo.status` | 池 | `{paths?: string[], reason}` | `{repos: RepoStat[], ms}` | 30 s |
-| `Repo.changes` | 池 | `{path}` | `{files: FileEntry[], ms}` | 30 s |
+| `Repo.changes` | 池 | `{path}` | `{files: FileEntry[], opState, rebaseInProgress?, rebaseMsgNum?, rebaseEnd?, ms}` | 30 s |
 | `Log.list` | 池 | `{path, limit=200, branch?, all?, filterPath?}` | `{commits: Commit[], ms}` | 20 s |
 | `Log.files` | 池 | `{path, hash}` | `FileEntry[]` | 20 s |
 | `Log.refs` | 池 | `{path}` | `{refs: Ref[]}` | 10 s |

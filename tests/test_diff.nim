@@ -78,6 +78,9 @@ Binary files /dev/null and b/img.png differ
     check files.len == 1
     check files[0].hunks[0].rows.len == 2
     check files[0].hunks[0].rows[1].text == "b"
+    check files[0].hunks[0].rows[0].cr
+    check files[0].hunks[0].rows[1].cr
+    check files[0].hunks[0].rows[1].noEol
 
 suite "UTF-16 highlight offsets":
   test "CJK characters occupy one JS code unit each":
@@ -117,6 +120,25 @@ suite "diff against a real repository":
     check d.status == "A"
     check d.additions == 2
     check not d.binary
+
+  test "CRLF and no-final-newline rows carry patch reconstruction flags":
+    let repo = makeRepo("diff-newlines")
+    discard runGit(repo, ["config", "core.autocrlf", "false"])
+    discard writeAndCommit(repo, "crlf.txt", "one\r\ntwo\r\nthree\r\n", "init crlf")
+    writeFile(repo / "crlf.txt", "one\r\nTWO\r\nthree\r\n")
+    let crlf = diffOfWorkdir(repo, "crlf.txt", staged = false, untracked = false)
+    check crlf.hunks.len == 1
+    check crlf.hunks[0].rows.len == 4
+    for row in crlf.hunks[0].rows:
+      check row.cr
+      check not row.noEol
+
+    writeFile(repo / "eof.txt", "alpha\nbeta")
+    let eof = diffOfWorkdir(repo, "eof.txt", staged = false, untracked = true)
+    check eof.hunks.len == 1
+    check eof.hunks[0].rows.len == 2
+    check eof.hunks[0].rows[1].noEol
+    check not eof.hunks[0].rows[1].cr
 
 suite "file lists":
   test "status entries split staged and unstaged with stats":

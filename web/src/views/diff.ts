@@ -396,21 +396,30 @@ export function renderDiffBlock(options: DiffBlockOptions): string {
   return toolbar + renderDiffBodyOnly(options);
 }
 
+/**
+ * Render one patch line, preserving the source line ending. `git apply`
+ * matches CRLF bytes exactly and rejects a patch that normalises them to LF;
+ * the same applies to files without a trailing newline.
+ */
+const pushPatchRow = (out: string[], prefix: string, row: DiffRow): void => {
+  out.push(`${prefix}${row.text}${row.cr ? '\r' : ''}`);
+  if (row.noEol) out.push('\\ No newline at end of file');
+};
+
 export const buildHunkPatch = (file: FileEntry, hunk: Hunk): string => {
   const oldPath = file.oldPath && file.oldPath !== file.path ? file.oldPath : file.path;
   const isNew = file.status === 'A' || file.untracked === true;
   const isDeleted = file.status === 'D';
-  let patch = `diff --git a/${oldPath} b/${file.path}\n`;
-  if (isNew) patch += 'new file mode 100644\n';
-  if (isDeleted) patch += 'deleted file mode 100644\n';
-  patch += `--- ${isNew ? '/dev/null' : `a/${oldPath}`}\n`;
-  patch += `+++ ${isDeleted ? '/dev/null' : `b/${file.path}`}\n`;
-  patch += `${hunk.header}\n`;
+  const lines: string[] = [`diff --git a/${oldPath} b/${file.path}`];
+  if (isNew) lines.push('new file mode 100644');
+  if (isDeleted) lines.push('deleted file mode 100644');
+  lines.push(`--- ${isNew ? '/dev/null' : `a/${oldPath}`}`);
+  lines.push(`+++ ${isDeleted ? '/dev/null' : `b/${file.path}`}`);
+  lines.push(hunk.header);
   for (const row of hunk.rows) {
-    const prefix = row.t === 'add' ? '+' : row.t === 'del' ? '-' : ' ';
-    patch += `${prefix}${row.text}\n`;
+    pushPatchRow(lines, row.t === 'add' ? '+' : row.t === 'del' ? '-' : ' ', row);
   }
-  return patch;
+  return `${lines.join('\n')}\n`;
 };
 
 /**
@@ -437,29 +446,29 @@ export const buildLinesPatch = (
     const row = hunk.rows[r];
     const selected = selectedLines.has(lineSelectKey(hunkIndex, r));
     if (row.t === 'ctx') {
-      outLines.push(` ${row.text}`);
+      pushPatchRow(outLines, ' ', row);
       oldCount += 1;
       newCount += 1;
     } else if (row.t === 'add') {
       if (selected) {
-        outLines.push(`+${row.text}`);
+        pushPatchRow(outLines, '+', row);
         newCount += 1;
         hasChanges = true;
       } else if (reverse) {
         // When reversing (unstage/discard), unselected '+' already exists in the target state, so keep as context.
-        outLines.push(` ${row.text}`);
+        pushPatchRow(outLines, ' ', row);
         oldCount += 1;
         newCount += 1;
       }
       // When forward staging, unselected '+' is omitted completely.
     } else if (row.t === 'del') {
       if (selected) {
-        outLines.push(`-${row.text}`);
+        pushPatchRow(outLines, '-', row);
         oldCount += 1;
         hasChanges = true;
       } else if (!reverse) {
         // When forward staging, unselected '-' still exists in both index and target, so keep as context.
-        outLines.push(` ${row.text}`);
+        pushPatchRow(outLines, ' ', row);
         oldCount += 1;
         newCount += 1;
       }
@@ -468,17 +477,18 @@ export const buildLinesPatch = (
   }
 
   if (!hasChanges) return '';
-  let patch = `diff --git a/${oldPath} b/${file.path}\n`;
+  const lines: string[] = [];
+  lines.push(`diff --git a/${oldPath} b/${file.path}`);
   if (file.status === 'A' && mode === 'stage') {
-    patch += `new file mode 100644\n--- /dev/null\n+++ b/${file.path}\n`;
+    lines.push('new file mode 100644', '--- /dev/null', `+++ b/${file.path}`);
   } else if (file.status === 'D' && mode === 'stage') {
-    patch += `deleted file mode 100644\n--- a/${oldPath}\n+++ /dev/null\n`;
+    lines.push('deleted file mode 100644', `--- a/${oldPath}`, '+++ /dev/null');
   } else {
-    patch += `--- a/${oldPath}\n+++ b/${file.path}\n`;
+    lines.push(`--- a/${oldPath}`, `+++ b/${file.path}`);
   }
-  patch += `@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@\n`;
-  patch += `${outLines.join('\n')}\n`;
-  return patch;
+  lines.push(`@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@`);
+  lines.push(...outLines);
+  return `${lines.join('\n')}\n`;
 };
 
 /** First changed row per run, used by ↑/↓ navigation. */

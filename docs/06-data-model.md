@@ -109,8 +109,8 @@ interface MergeState {
 }
 
 interface ShelfItem {
-  id: string;              // patch 绝对路径 | stash@{n}
-  kind: 'patch' | 'stash';
+  id: string;              // patch 绝对路径 | stash@{n} | refs/knit/snapshots/<ts>
+  kind: 'patch' | 'stash' | 'snapshot';
   name: string;
   subtitle: string;
   path: string;

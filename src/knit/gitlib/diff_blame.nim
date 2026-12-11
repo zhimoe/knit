@@ -42,17 +42,26 @@ when defined(knitLibgit2):
         if git_patch_get_line_in_hunk(cast[pointer](addr linePtr), patch, hi, li) != 0 or linePtr == nil:
           continue
         let origin = linePtr.origin
+        if origin in {'>', '<', '='}:
+          # EOFNL marker for the line immediately above.
+          if h.rows.len > 0:
+            h.rows[^1].noEol = true
+          continue
         if origin notin {' ', '+', '-'}:
-          continue   # skip EOFNL markers ('>', '<', '=')
+          continue
         var text = newString(linePtr.content_len.int)
         if linePtr.content_len > 0 and linePtr.content != nil:
           copyMem(addr text[0], linePtr.content, linePtr.content_len.int)
+        let hadLf = text.len > 0 and text[^1] == '\n'
+        let hadCr = hadLf and text.len > 1 and text[^2] == '\r'
         text = sanitizeUtf8(stripTrailingNewline(text))
         var row = DiffRow(
           t: (if origin == '+': "add" elif origin == '-': "del" else: "ctx"),
           oldNo: (if linePtr.old_lineno > 0: linePtr.old_lineno.int else: 0),
           newNo: (if linePtr.new_lineno > 0: linePtr.new_lineno.int else: 0),
           text: text,
+          cr: hadCr,
+          noEol: not hadLf,
         )
         if origin == '+':
           inc result.additions
@@ -152,8 +161,9 @@ when defined(knitLibgit2):
         return
       if raw.len == 0:
         return
+      let rawHadLf = raw.endsWith("\n")
       var text = raw
-      if text.endsWith("\n"):
+      if rawHadLf:
         text.setLen(text.len - 1)
       let lines = text.split('\n')
       var h = Hunk(
@@ -163,10 +173,12 @@ when defined(knitLibgit2):
       )
       for idx, rawLine in lines:
         var line = rawLine
-        if line.len > 0 and line[^1] == '\r':
+        let hadCr = line.len > 0 and line[^1] == '\r'
+        if hadCr:
           line.setLen(line.len - 1)
         h.rows.add DiffRow(t: "add", newNo: idx + 1,
-                           text: sanitizeUtf8(line))
+                           text: sanitizeUtf8(line), cr: hadCr,
+                           noEol: idx == lines.high and not rawHadLf)
       result.additions = lines.len
       result.hunks.add h
     except CatchableError:

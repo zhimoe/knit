@@ -18,6 +18,56 @@ suite "stage / unstage":
     staged = runGit(repo, ["diff", "--cached", "--name-only"]).output.strip()
     check staged.len == 0
 
+suite "rename staging":
+  test "unstage and re-stage a rename moves both paths together":
+    let repo = makeRepo("rename-paths")
+    discard writeAndCommit(repo, "a.txt", "hello\n", "init")
+    check runGit(repo, ["mv", "a.txt", "b.txt"]).code == 0
+    check runGit(repo, ["diff", "--cached", "--name-only"]).output.strip().contains("b.txt")
+
+    # The page passes oldPath + path for rename entries.
+    check stageFiles(repo, @["a.txt", "b.txt"], false).code == 0
+    let cached = runGit(repo, ["diff", "--cached", "--name-only"]).output.strip()
+    check cached.len == 0
+    check fileExists(repo / "b.txt")
+    check not fileExists(repo / "a.txt")
+
+    check stageFiles(repo, @["a.txt", "b.txt"], true).code == 0
+    let nameStatus = runGit(repo, ["diff", "--cached", "--name-status"]).output.strip()
+    check nameStatus.startsWith("R")
+
+  test "discard restores a staged deletion and undoes a staged rename":
+    let repo = makeRepo("rename-discard")
+    discard writeAndCommit(repo, "a.txt", "hello\n", "init")
+
+    removeFile(repo / "a.txt")
+    check runGit(repo, ["add", "-A"]).code == 0
+    check runGit(repo, ["diff", "--cached", "--name-only"]).output.strip() == "a.txt"
+    check discardFiles(repo, @["a.txt"]).code == 0
+    check fileExists(repo / "a.txt")
+    check runGit(repo, ["diff", "--cached", "--name-only"]).output.strip().len == 0
+
+    check runGit(repo, ["mv", "a.txt", "b.txt"]).code == 0
+    check discardFiles(repo, @["a.txt", "b.txt"]).code == 0
+    check fileExists(repo / "a.txt")
+    check not fileExists(repo / "b.txt")
+    check runGit(repo, ["diff", "--cached", "--name-only"]).output.strip().len == 0
+    check runGit(repo, ["status", "--porcelain"]).output.strip().len == 0
+
+  test "discard removes a staged new file in an unborn repository":
+    let repo = getTempDir() / "knit-test" / "discard-unborn"
+    removeDir(repo)
+    createDir(repo)
+    check runGit(repo, ["init", "-q", "-b", "main"]).code == 0
+    discard runGit(repo, ["config", "user.name", "knit test"])
+    discard runGit(repo, ["config", "user.email", "test@knit.local"])
+    writeFile(repo / "fresh.txt", "new\n")
+    check stageFiles(repo, @["fresh.txt"], true).code == 0
+    check discardFiles(repo, @["fresh.txt"]).code == 0
+    check not fileExists(repo / "fresh.txt")
+    check runGit(repo, ["status", "--porcelain"]).output.strip().len == 0
+    removeDir(repo)
+
 suite "commit":
   test "message goes through stdin and amend replaces the subject":
     let repo = makeRepo("commit-stdin")
@@ -91,6 +141,34 @@ suite "shelf patch round-trip":
     let applied = applyPatchFile(repo, patchPath)
     check applied.code == 0
     check readFile(repo / "a.txt") == "one\nTWO\n"
+
+suite "merge commits":
+  test "cherry-pick and revert use mainline 1":
+    let repo = makeRepo("merge-commit-ops")
+    let base = writeAndCommit(repo, "base.txt", "base\n", "base")
+    check runGit(repo, ["checkout", "-q", "-b", "side"]).code == 0
+    discard writeAndCommit(repo, "side.txt", "side\n", "side commit")
+    check runGit(repo, ["checkout", "-q", "main"]).code == 0
+    discard writeAndCommit(repo, "main.txt", "main\n", "main commit")
+    check runGit(repo, ["merge", "--no-ff", "side", "-m", "merge side"]).code == 0
+    let mergeHash = headOf(repo)
+
+    # Cherry-pick onto a fresh branch from base: applies the side change only.
+    check runGit(repo, ["checkout", "-q", "-b", "target", base]).code == 0
+    let picked = cherryPick(repo, mergeHash)
+    check picked.code == 0
+    check fileExists(repo / "side.txt")
+    check not fileExists(repo / "main.txt")
+
+    # Reverting the merge on main removes the side branch change.
+    check runGit(repo, ["checkout", "-q", "main"]).code == 0
+    let reverted = revertCommit(repo, mergeHash)
+    check reverted.code == 0
+    check activeRepoOp(repo) == "revert"
+    check runGit(repo, ["diff", "--cached", "--name-only"]).output.strip() == "side.txt"
+    check repoOpAction(repo, "revert", "continue").code == 0
+    check activeRepoOp(repo) == ""
+    check not fileExists(repo / "side.txt")
 
 suite "guardrails":
   test "reset --hard snapshots dirty worktree before resetting":

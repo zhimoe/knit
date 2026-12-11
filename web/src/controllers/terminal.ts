@@ -24,7 +24,26 @@ import {
   renderLogArea,
   renderViewBar,
 } from '../render';
-import { loadChanges, refreshStatus } from './loader';
+import { loadChanges, refreshAfterWrite, refreshStatus } from './loader';
+
+/** Watch paths that can change history/HEAD rather than just worktree bytes. */
+const isHistoryPath = (path: string): boolean => {
+  const norm = path.replace(/\\/g, '/').toLowerCase();
+  const marker = '/.git/';
+  const idx = norm.lastIndexOf(marker);
+  if (idx < 0) return false;
+  const rel = norm.slice(idx + marker.length);
+  return (
+    rel === 'head' ||
+    rel === 'packed-refs' ||
+    rel === 'merge_head' ||
+    rel === 'cherry_pick_head' ||
+    rel === 'revert_head' ||
+    rel.startsWith('refs/') ||
+    rel.startsWith('rebase-merge/') ||
+    rel.startsWith('rebase-apply/')
+  );
+};
 
 export function clearActiveTerminal(): void {
   const tab = activeTermTab();
@@ -55,6 +74,18 @@ export function installHostEvents(): void {
     const prev = watchRefreshed.get(matched) ?? 0;
     if (Date.now() - prev < 800) return;
     watchRefreshed.set(matched, Date.now());
+
+    // A terminal `git commit/checkout/merge/...` changes HEAD/refs but not
+    // necessarily the worktree, so status/changes alone would leave Log stale.
+    if (isHistoryPath(ev.path) && matched === state.selectedPath) {
+      if (state.tab === 'changes' && state.selectedDiffLines.size > 0) {
+        void refreshStatus([matched]);
+        return;
+      }
+      void refreshAfterWrite(true);
+      return;
+    }
+
     void refreshStatus([matched]);
     if (matched === state.selectedPath) {
       if (state.tab === 'changes' && state.selectedDiffLines.size > 0) return;

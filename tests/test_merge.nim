@@ -58,3 +58,23 @@ suite "merge state from a real conflict":
     check applied.code == 0
     let unmerged = runGit(repo, ["diff", "--name-only", "--diff-filter=U"])
     check unmerged.output.strip().len == 0
+
+  test "resolution preserves the conflicted file's CRLF endings":
+    let repo = makeRepo("merge-crlf")
+    discard runGit(repo, ["config", "core.autocrlf", "false"])
+    discard writeAndCommit(repo, "cfg.txt", "a\r\nb\r\n", "init")
+    discard runGit(repo, ["checkout", "-q", "-b", "side"])
+    writeFile(repo / "cfg.txt", "a\r\nside\r\n")
+    discard commitAll(repo, "side")
+    discard runGit(repo, ["checkout", "-q", "-"])
+    writeFile(repo / "cfg.txt", "a\r\nmain\r\n")
+    discard commitAll(repo, "main")
+    discard runGit(repo, ["merge", "side"])
+
+    let state = mergeStateOf(repo, "cfg.txt")
+    check state.blocks.len >= 1
+    let applied = writeResolution(repo, "cfg.txt", "a\nresolved\n")
+    check applied.code == 0
+    check readFile(repo / "cfg.txt") == "a\r\nresolved\r\n"
+    let unmerged = runGit(repo, ["diff", "--name-only", "--diff-filter=U"])
+    check unmerged.output.strip().len == 0

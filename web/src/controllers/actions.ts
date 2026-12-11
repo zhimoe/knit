@@ -15,7 +15,7 @@ import {
   renderTimeFilterPopover,
 } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
-import { changeKey } from '../views/util';
+import { changeKey, filePaths } from '../views/util';
 import { currentCommit, lsSet, selectedRepo, state, visibleCommitList } from '../state';
 import { applyTheme, showPopover, toast } from '../ui-feedback';
 import {
@@ -188,7 +188,7 @@ export function openChangeFileContextMenu(file: FileEntry, x: number, y: number)
   mountContextMenu(items, x, y, (id) => {
     void (async () => {
       if (id === 'toggle-stage') {
-        await stageFilesBatch([file.path], !isStaged);
+        await stageFilesBatch(filePaths(file), !isStaged);
       } else if (id === 'open-editor') {
         await api.openFile(`${repo.path}/${file.path}`, 0).catch(report);
       } else if (id === 'reveal') {
@@ -631,6 +631,8 @@ export async function handleDataAct(act: string): Promise<void> {
         await refreshAfterWrite(true);
       } catch (error) {
         report(error);
+        // Revert conflicts leave REVERT_HEAD and staged conflicts behind.
+        await refreshAfterWrite(false);
       }
       return;
     }
@@ -642,7 +644,7 @@ export async function handleDataAct(act: string): Promise<void> {
       if (!repo || !commit) return;
       try {
         const res = await api.createPatch(repo.path, commit.hash);
-        toast(`已导出补丁：${basenameOf(res.file)}`, 'success');
+        toast(`已导出补丁到 Shelf：${basenameOf(res.file)}`, 'success');
       } catch (error) {
         report(error);
       }

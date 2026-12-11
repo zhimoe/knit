@@ -1,6 +1,6 @@
 ## Interactive rebase (`git rebase -i`) plan, state inspection, and editor script runner.
 
-import std/[os, strutils]
+import std/[os, strutils, tables]
 
 import ./[runner, read_cli, write_cli]
 
@@ -25,8 +25,11 @@ type
 
 proc rebasePlan*(repoPath, onto: string): seq[RebaseTodoItem] =
   ## List commits in oldest-first order (the exact order git rebase -i uses).
+  # `git rebase -i` (without --rebase-merges) cannot replay merge commits;
+  # listing them would make the generated todo fail with "'pick' does not
+  # accept merge commits". Follow git's default and skip merges.
   var args = @["-c", "i18n.logOutputEncoding=UTF-8",
-               "log", "--reverse", "-z", "--no-color",
+               "log", "--reverse", "--no-merges", "-z", "--no-color",
                "--format=%H%x1f%an%x1f%s"]
   if onto.len > 0 and onto != "--root":
     args.add(onto & "..HEAD")
@@ -98,6 +101,24 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
   let workDir = (if gd.len > 0: gd else: repoPath / ".git") / "knit" / "rebase"
   createDir(workDir)
 
+  # Defense in depth for a stale page that still sends merge commits: resolve
+  # all parent counts in one git call instead of spawning per todo item.
+  var mergeSet: Table[string, bool]
+  var todoHashes: seq[string]
+  for item in todo:
+    let h = item.hash.strip()
+    if h.len > 0:
+      todoHashes.add h
+  if todoHashes.len > 0:
+    let parentsRes = runGit(repoPath,
+      @["rev-list", "--no-walk=unsorted", "--parents"] & todoHashes,
+      timeoutMs = 30_000)
+    if parentsRes.code == 0:
+      for line in parentsRes.output.splitLines():
+        let parts = line.splitWhitespace()
+        if parts.len > 2:
+          mergeSet[parts[0]] = true
+
   var todoLines: seq[string]
   var msgFiles: seq[string]
   var prevAct = ""
@@ -107,6 +128,8 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
               else: "pick"
     let hash = item.hash.strip()
     if hash.len == 0:
+      continue
+    if mergeSet.hasKey(hash):
       continue
     todoLines.add(act & " " & hash & " " & item.subject.replace('\n', ' '))
     if act == "reword":

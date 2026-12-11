@@ -11,6 +11,9 @@ export interface ChangesHeadOptions {
   repo: Repo;
   files: FileEntry[];
   opState?: RepoOpState;
+  rebaseInProgress?: boolean;
+  rebaseMsgNum?: number;
+  rebaseEnd?: number;
 }
 
 const OP_LABELS: Record<Exclude<RepoOpState, ''>, string> = {
@@ -19,7 +22,14 @@ const OP_LABELS: Record<Exclude<RepoOpState, ''>, string> = {
   revert: 'Revert',
 };
 
-export function renderChangesHead({ repo, files, opState = '' }: ChangesHeadOptions): string {
+export function renderChangesHead({
+  repo,
+  files,
+  opState = '',
+  rebaseInProgress = false,
+  rebaseMsgNum = 0,
+  rebaseEnd = 0,
+}: ChangesHeadOptions): string {
   const hasChanges = files.length > 0;
   const stagedCount = stagedFiles(files).length;
   const untrackedCount = files.filter((f) => f.untracked).length;
@@ -27,6 +37,12 @@ export function renderChangesHead({ repo, files, opState = '' }: ChangesHeadOpti
   const totalAdd = files.reduce((s, f) => s + Math.max(0, f.additions), 0);
   const totalDel = files.reduce((s, f) => s + Math.max(0, f.deletions), 0);
   const opLabel = opState ? OP_LABELS[opState] : '';
+  const rebaseProgress = rebaseInProgress && rebaseEnd > 0 ? `${rebaseMsgNum}/${rebaseEnd}` : '';
+  const inProgressLabel = rebaseInProgress
+    ? `变基进行中${rebaseProgress ? ` · ${rebaseProgress}` : ''}`
+    : opLabel
+      ? `${opLabel}进行中`
+      : '';
 
   return `
     <span class="cv-head-icon ${hasChanges ? '' : 'clean'}">${icon(hasChanges ? 'file' : 'check')}</span>
@@ -35,7 +51,7 @@ export function renderChangesHead({ repo, files, opState = '' }: ChangesHeadOpti
         <button class="branch-pill" type="button" data-action="open-branches" title="管理分支">${icon('branch')}<span>${esc(
           repo.branch ?? 'detached',
         )}</span></button>
-        ${opLabel ? `<span class="mbadge warn" style="margin-left:6px">${esc(opLabel)}进行中</span>` : ''}
+        ${inProgressLabel ? `<span class="mbadge warn" style="margin-left:6px">${esc(inProgressLabel)}</span>` : ''}
       </div>
       <div class="cv-head-sub">
         ${
@@ -55,14 +71,25 @@ export function renderChangesHead({ repo, files, opState = '' }: ChangesHeadOpti
     <span class="spacer"></span>
     <div class="cv-head-actions">
       ${
-        opState
-          ? `<button class="btn primary" type="button" data-opaction="${esc(opState)}:continue" style="height:26px;font-size:10px" ${
+        rebaseInProgress
+          ? `<button class="btn primary" type="button" data-act="rebase-continue" style="height:26px;font-size:10px" ${
               conflictCount > 0 ? 'disabled title="请先解决所有冲突文件"' : ''
-            }>继续${esc(opLabel)}</button>
-             <button class="btn danger" type="button" data-opaction="${esc(opState)}:abort" style="height:26px;font-size:10px">中止${esc(opLabel)}</button>`
-          : conflictCount > 0
-            ? `<button class="btn danger" type="button" data-act="merge-abort" style="height:26px;font-size:10px">中止合并</button>`
-            : ''
+            }>继续变基</button>
+             <button class="btn" type="button" data-act="rebase-skip" style="height:26px;font-size:10px">跳过</button>
+             <button class="btn danger" type="button" data-act="rebase-abort" style="height:26px;font-size:10px">中止变基</button>`
+          : opState
+            ? `<button class="btn primary" type="button" data-opaction="${esc(opState)}:continue" style="height:26px;font-size:10px" ${
+                conflictCount > 0 ? 'disabled title="请先解决所有冲突文件"' : ''
+              }>继续${esc(opLabel)}</button>
+               ${
+                 opState === 'merge'
+                   ? ''
+                   : `<button class="btn" type="button" data-opaction="${esc(opState)}:skip" style="height:26px;font-size:10px">跳过</button>`
+               }
+               <button class="btn danger" type="button" data-opaction="${esc(opState)}:abort" style="height:26px;font-size:10px">中止${esc(opLabel)}</button>`
+            : conflictCount > 0
+              ? `<span class="mbadge warn" title="工作区存在未合并文件">${conflictCount} 个冲突待解决</span>`
+              : ''
       }
       ${
         hasChanges
@@ -374,7 +401,7 @@ export function renderDiscardModal(repo: Repo, targets: FileEntry[]): string {
           </div>
         </div>
         <div class="modal-foot">
-          <span class="modal-tip">安全保护：自动写入 refs/knit/snapshots</span>
+          <span class="modal-tip">安全保护：已跟踪更改写入 refs/knit/snapshots，可在 Shelf 恢复</span>
           <span class="spacer"></span>
           <button class="btn" type="button" data-modal-close="1">取消</button>
           <button class="btn danger" type="button" id="confirmDiscardBtn">放弃更改</button>

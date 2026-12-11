@@ -264,7 +264,9 @@ export const renderMergeModal = (opts: MergeModalOptions): string => {
                  <button class="btn${syncScroll ? ' primary' : ''}" type="button" id="mergeSyncScroll" title="三栏比例同步滚动">同步滚动</button>
                  <button class="btn" type="button" id="mergeToggleEdit">${icon('edit')} 编辑结果</button>`
           }
-          <button class="btn primary" type="button" id="mergeApply">应用并标记已解决</button>
+          <button class="btn primary" type="button" id="mergeApply" ${
+            !editMode && unresolved ? 'disabled title="还有未解决的冲突块"' : ''
+          }>应用并标记已解决</button>
           <button class="btn" type="button" id="mergeClose">取消</button>
         </div>
         <div class="mgrid">

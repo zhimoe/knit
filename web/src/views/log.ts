@@ -135,7 +135,9 @@ export function renderLogBanner(filter: LogFilterState): string {
       <div class="log-banner">
         <span>⚠ 交互式变基进行中${filter.rebaseProgress ? `（${esc(filter.rebaseProgress)}）` : ''}</span>
         <span class="spacer"></span>
-        <button class="btn primary" type="button" data-act="rebase-continue">继续</button>
+        <button class="btn primary" type="button" data-act="rebase-continue" ${
+          (filter.mergeConflictCount ?? 0) > 0 ? 'disabled title="请先解决所有冲突文件"' : ''
+        }>继续</button>
         <button class="btn" type="button" data-act="rebase-skip">跳过</button>
         <button class="btn danger" type="button" data-act="rebase-abort">中止</button>
       </div>`;
@@ -152,15 +154,19 @@ export function renderLogBanner(filter: LogFilterState): string {
             ? `<button class="btn primary" type="button" data-action="open-changes">去解决冲突</button>`
             : `<button class="btn primary" type="button" data-opaction="${esc(filter.opState)}:continue">继续${esc(label)}</button>`
         }
+        ${
+          filter.opState === 'merge'
+            ? ''
+            : `<button class="btn" type="button" data-opaction="${esc(filter.opState)}:skip">跳过</button>`
+        }
         <button class="btn danger" type="button" data-opaction="${esc(filter.opState)}:abort">中止${esc(label)}</button>
       </div>`;
   } else if (filter.mergeConflictCount && filter.mergeConflictCount > 0) {
     html += `
       <div class="log-banner">
-        <span>⚠ 合并冲突：${filter.mergeConflictCount} 个文件待解决</span>
+        <span>⚠ 工作区有 ${filter.mergeConflictCount} 个文件待解决冲突</span>
         <span class="spacer"></span>
         <button class="btn primary" type="button" data-action="open-changes">去解决冲突</button>
-        <button class="btn danger" type="button" data-act="merge-abort">中止合并</button>
       </div>`;
   }
   if (filter.multiCount && filter.multiCount >= 2) {

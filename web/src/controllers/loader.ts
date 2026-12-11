@@ -306,6 +306,20 @@ export async function loadChanges(): Promise<void> {
     if (token !== repoLoad.token) return;
     state.changes = result.files;
     state.opState = result.opState ?? '';
+    if (result.rebaseInProgress !== undefined) {
+      // Keep the Changes view and Log banner in sync with an in-progress
+      // rebase without racing an extra IPC round-trip at render time.
+      state.rebaseState = result.rebaseInProgress
+        ? {
+            inProgress: true,
+            headName: '',
+            msgNum: result.rebaseMsgNum ?? 0,
+            end: result.rebaseEnd ?? 0,
+            onto: '',
+            conflicts: result.files.filter((file) => file.conflict).map((file) => file.path),
+          }
+        : null;
+    }
     if (!state.changes.some((file) => changeKey(file) === state.selectedChangeKey)) {
       const first = state.changes.find((file) => file.group === 'unstaged') ?? state.changes[0] ?? null;
       state.selectedChangeKey = first ? changeKey(first) : '';
@@ -448,8 +462,14 @@ export async function rescan(): Promise<void> {
     state.busy = null;
     render();
   }
-  if (state.selectedPath && (state.selectedPath !== previous || !state.commits.length)) {
-    void selectRepo(state.selectedPath);
+  if (state.selectedPath) {
+    if (state.selectedPath !== previous || !state.commits.length) {
+      void selectRepo(state.selectedPath);
+    } else {
+      // An explicit rescan doubles as "refresh everything" for the current
+      // repository, including history changes made outside Knit.
+      void refreshAfterWrite(true);
+    }
   }
 }
 
@@ -610,4 +630,43 @@ export async function stepDiffFile(delta: number): Promise<void> {
     if (!next) return;
     await openCommitDiff(next);
   }
+}
+
+/** Jump to the previous/next changed block inside the visible diff. */
+export function stepDiffChange(delta: number): void {
+  const container = Array.from(document.querySelectorAll<HTMLElement>('.diff-scroll')).find(
+    (el) => el.offsetParent !== null && el.querySelector('[data-change]'),
+  );
+  if (!container) return;
+  const changes = Array.from(container.querySelectorAll<HTMLElement>('[data-change]'));
+  if (!changes.length) return;
+  const rect = container.getBoundingClientRect();
+  const tops = changes.map(
+    (el) => el.getBoundingClientRect().top - rect.top + container.scrollTop,
+  );
+  const current = container.scrollTop;
+  const saved = Number(container.dataset.changeCursor ?? '-1');
+  const hasCursor = Number.isInteger(saved) && saved >= 0 && saved < changes.length;
+  let idx: number;
+  if (hasCursor) {
+    idx = (saved + delta + changes.length) % changes.length;
+  } else if (delta > 0) {
+    idx = tops.findIndex((top) => top > current + 2);
+    if (idx < 0) idx = 0;
+  } else {
+    idx = -1;
+    for (let i = 0; i < tops.length; i += 1) {
+      if (tops[i] < current - 2) idx = i;
+    }
+    if (idx < 0) idx = tops.length - 1;
+  }
+  container.dataset.changeCursor = String(idx);
+  // Instant jump: deterministic and matches "next change" navigation; smooth
+  // scrolling can still be animating when the user presses the key again.
+  container.scrollTop = Math.max(0, tops[idx] - 6);
+  container
+    .querySelectorAll('.change-focus')
+    .forEach((el) => el.classList.remove('change-focus'));
+  changes[idx].classList.add('change-focus');
+  window.setTimeout(() => changes[idx].classList.remove('change-focus'), 900);
 }

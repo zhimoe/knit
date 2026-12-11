@@ -124,6 +124,8 @@ export interface AppState {
   excludedOpen: boolean;
   sidebarCollapsed: boolean;
   query: string;
+  /** Keyboard cursor for ⌘P quick-jump inside the filtered sidebar list. */
+  repoCursor: number;
   repoFilter: RepoFilter;
   repoSort: RepoSort;
   fetchAllBusy: boolean;
@@ -223,6 +225,7 @@ export const state: AppState = {
   excludedOpen: false,
   sidebarCollapsed: lsGet('knit.sidebar.collapsed') === '1',
   query: '',
+  repoCursor: 0,
   repoFilter: 'all',
   repoSort: (lsGet('knit.repoSort') as RepoSort | null) ?? 'name',
   fetchAllBusy: false,

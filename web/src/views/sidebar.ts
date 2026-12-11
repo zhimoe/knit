@@ -25,11 +25,24 @@ export interface SidebarRender {
   activeCount: number;
 }
 
+/** Subsequence match: "kt" finds "knit", matching docs/01 §4. */
+const isSubsequence = (hay: string, needle: string): boolean => {
+  if (!needle) return true;
+  let at = 0;
+  for (let i = 0; i < hay.length && at < needle.length; i += 1) {
+    if (hay[i] === needle[at]) at += 1;
+  }
+  return at === needle.length;
+};
+
 const matches = (repo: Repo, query: string): boolean => {
   if (!query.trim()) return true;
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hay = `${repo.name} ${repo.branch ?? ''} ${repo.path} ${repo.lang}`.toLowerCase();
-  return tokens.every((tok) => hay.includes(tok));
+  // Subsequence matching is for repository/branch names; matching it across
+  // paths/languages would make short queries ("kt") hit almost everything.
+  const nameHay = `${repo.name} ${repo.branch ?? ''}`.toLowerCase();
+  return tokens.every((tok) => hay.includes(tok) || isSubsequence(nameHay, tok));
 };
 
 export const visibleRepos = (repos: Repo[], excluded: string[], query: string): Repo[] =>

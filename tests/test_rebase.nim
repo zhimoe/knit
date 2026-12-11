@@ -50,6 +50,26 @@ suite "interactive rebase":
     let refs = runGit(repo, ["for-each-ref", "refs/knit/before-rebase-*"]).output.strip()
     check refs.len > 0
 
+  test "plan skips merge commits and rebase succeeds on a merged branch":
+    let repo = makeRepo("rebase-merge-plan")
+    let base = writeAndCommit(repo, "base.txt", "base\n", "base")
+    discard runGit(repo, ["checkout", "-q", "-b", "side"])
+    discard writeAndCommit(repo, "side.txt", "side\n", "side commit")
+    discard runGit(repo, ["checkout", "-q", "main"])
+    discard writeAndCommit(repo, "main.txt", "main\n", "main commit")
+    check runGit(repo, ["merge", "--no-ff", "side", "-m", "merge side"]).code == 0
+    let mergeHash = headOf(repo)
+
+    let plan = rebasePlan(repo, base)
+    check plan.len == 2
+    for item in plan:
+      check item.hash != mergeHash
+    let res = rebaseStart(repo, base, plan)
+    check res.code == 0
+    check not rebaseState(repo).inProgress
+    check fileExists(repo / "side.txt")
+    check fileExists(repo / "main.txt")
+
   test "conflict pauses rebase and abort cleanly restores HEAD":
     let repo = makeRepo("rebase-conflict")
     let base = writeAndCommit(repo, "x.txt", "line0\n", "base")

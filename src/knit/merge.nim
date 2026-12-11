@@ -110,8 +110,29 @@ proc writeResolution*(repoPath, path, resolved: string): GitResult =
   let root = normalizedPath(repoPath)
   if not (full == root or isPathUnder(full, repoPath)):
     return GitResult(code: -1, error: "拒绝写入仓库之外的路径")
+
+  # The merge UI works with clean LF lines; mirror the conflicted file's
+  # existing ending style so resolving a CRLF file doesn't rewrite it to LF.
+  var crlf = false
+  var hadFinalNewline = true
+  if fileExists(full):
+    try:
+      let original = readFile(full)
+      let lfCount = original.count('\n')
+      crlf = lfCount > 0 and original.count("\r\n") == lfCount
+      hadFinalNewline = original.len == 0 or original.endsWith("\n")
+    except CatchableError:
+      discard
+  var text = resolved.replace("\r\n", "\n")
+  if not hadFinalNewline and text.endsWith("\n"):
+    text.setLen(text.len - 1)
+  elif hadFinalNewline and text.len > 0 and not text.endsWith("\n"):
+    text.add '\n'
+  if crlf:
+    text = text.replace("\n", "\r\n")
+
   try:
-    writeFile(full, resolved)
+    writeFile(full, text)
   except CatchableError as e:
     return GitResult(code: -1, error: e.msg)
   result = addFile(repoPath, path)

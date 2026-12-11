@@ -9,10 +9,18 @@ import ./common
 
 # --- shelf -----------------------------------------------------------------
 
-proc shelfDir(repoPath: string): string =
-  let gitDir = gitDirOf(repoPath)
-  let base = if gitDir.len > 0: gitDir else: repoPath / ".git"
-  base / "knit" / "shelf"
+const SnapshotPrefix = "refs/knit/snapshots/"
+
+proc isSnapshotRef(id: string): bool =
+  if not id.startsWith(SnapshotPrefix) or id.len <= SnapshotPrefix.len:
+    return false
+  let rest = id[SnapshotPrefix.len .. ^1]
+  if rest.len == 0 or rest.startsWith("/") or rest.endsWith("/") or ".." in rest:
+    return false
+  for ch in rest:
+    if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '_', '.', '/'}:
+      return false
+  true
 
 proc shelfListWork(args: string, context: IpcCallContext): string =
   {.cast(gcsafe).}:
@@ -57,6 +65,41 @@ proc shelfListWork(args: string, context: IpcCallContext): string =
             stamp = 0
           items.add ShelfItem(id: parts[0], kind: "stash", name: parts[1],
                               subtitle: "stash · " & parts[0], path: "",
+                              epochMs: stamp)
+
+      # Safety snapshots written by discard/reset: hidden refs are useful only
+      # if the user can actually see and restore them.
+      let snaps = runGit(path, ["for-each-ref",
+        "--format=%(refname)%1f%(committerdate:unix)%1f%(subject)",
+        SnapshotPrefix])
+      if snaps.code == 0:
+        for line in snaps.output.splitLines():
+          let parts = line.split('\x1f')
+          if parts.len < 1:
+            continue
+          let refName = parts[0].strip()
+          if not refName.startsWith(SnapshotPrefix):
+            continue
+          var stamp: int64 = 0
+          if parts.len >= 2:
+            try:
+              stamp = parseInt(parts[1].strip()).int64 * 1000
+            except ValueError:
+              stamp = 0
+          let label =
+            if parts.len >= 3 and parts[2].strip().len > 0: parts[2].strip()
+            else: "knit snapshot"
+          let whenText =
+            if stamp > 0: fromUnix(stamp div 1000).format("MM-dd HH:mm")
+            else: "—"
+          let displayName =
+            case label
+            of "knit:discard-snapshot": "放弃更改前快照"
+            of "knit:before-discard-hunk": "丢弃代码块前快照"
+            of "knit:before-reset-hard": "Reset --hard 前快照"
+            else: label
+          items.add ShelfItem(id: refName, kind: "snapshot", name: displayName,
+                              subtitle: "快照 · " & whenText, path: "",
                               epochMs: stamp)
       items.sort(proc(a, b: ShelfItem): int = cmp(b.epochMs, a.epochMs))
       result = limited(okEnvelope(toJson(items)), "Shelf 列表")
@@ -114,6 +157,9 @@ proc shelfApplyWork(args: string, context: IpcCallContext): string =
       if id.startsWith("stash@{"):
         withWrite(path):
           result = writeOk(if pop: stashPop(path, id) else: stashApply(path, id))
+      elif isSnapshotRef(id):
+        withWrite(path):
+          result = writeOk(stashApply(path, id))
       else:
         let dir = pathKey(shelfDir(path))
         let target = normalizedPath(id)
@@ -142,6 +188,9 @@ proc shelfDropWork(args: string, context: IpcCallContext): string =
       if id.startsWith("stash@{"):
         withWrite(path):
           result = writeOk(runGit(path, ["stash", "drop", id]))
+      elif isSnapshotRef(id):
+        withWrite(path):
+          result = writeOk(runGit(path, ["update-ref", "-d", id]))
       else:
         let dir = pathKey(shelfDir(path))
         let target = normalizedPath(id)
@@ -193,7 +242,7 @@ proc shelfStatWork(args: string, context: IpcCallContext): string =
         return bad
       let id = optStr(node, "id")
       discard context.isCancelled
-      let res = if id.startsWith("stash@{"):
+      let res = if id.startsWith("stash@{") or isSnapshotRef(id):
                   runGit(path, ["stash", "show", "--stat", id])
                 else:
                   runGit(path, ["apply", "--stat", id])

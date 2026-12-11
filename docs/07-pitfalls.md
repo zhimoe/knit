@@ -59,6 +59,12 @@
 - **交互式 Rebase**：连续 `squash` 只触发一次 `GIT_EDITOR`，必须合并到同一个消息文件；`rebase --continue` 需复用 `workDir/msg-editor.sh` 而非硬编码 `GIT_EDITOR=true`。
 - **增量扫描缓存**：目录 mtime 未变而复用 `prevSubdirs` 时，仍需对每个子目录复核 `isRepoDir(sub)`，否则在已有子目录里新执行 `git init` 会被缓存永久忽略。
 - **`Repo.init` 拼接目录名**：判断目录是否已含目标名必须比对 `dir.lastPathPart != name`，禁止用 `not dir.endsWith(name)`（否则 `/a/foo` + `oo` 会误判跳过）。
+- **局部暂存 patch 必须保留换行字节**：解析 diff 时不能只依赖 `splitLines()`（会丢掉 `\r`），也不能吞掉 `\ No newline at end of file`。`DiffRow.cr` / `DiffRow.noEol` 必须透传到前端并在重建 patch 时原样写出，否则 `git apply --cached` 对 CRLF / 无结尾换行文件直接报 `patch does not apply`；未跟踪文件还会被静默补上结尾换行（状态变成 `AM`）。
+- **Rebase -i 计划必须排除 merge commit**：`git rebase -i` 的 todo 不接受 `pick <merge>`（报 `'pick' does not accept merge commits`）。`rebasePlan` 必须带 `--no-merges`，`rebaseStart` 再做一次批量 parent 过滤兜底，否则分支里只要有 merge，整个功能不可用。
+- **Rebase 进行中的状态不是 `activeRepoOp`**：`MERGE_HEAD / CHERRY_PICK_HEAD / REVERT_HEAD` 都不覆盖 `.git/rebase-merge`。Changes 头部必须单独渲染 `state.rebaseState`（继续/跳过/中止），不能回退到“中止合并”（`git merge --abort` 会失败）。
+- **refs/HEAD 变更要刷新 Log**：内置终端里 `git commit/checkout/pull` 只改 `.git/HEAD` 与 refs，工作区可能毫无变化。`repo:changed` 必须识别 `.git/HEAD`、`.git/refs/**`、`.git/rebase-*` 并重新加载 Log/diff，否则侧栏分支已变、Log 仍停在旧历史。
+- **Rename 的暂存/放弃必须同时带 oldPath**：只传新路径会留下旧路径的 index 删除（`restore --staged b` 后变成 `D a` + `?? b`）。`Stage.files` / `Stage.discard` 对 `R/C` 条目必须同时传 `oldPath` 和 `path`。
+- **冲突结果写回要沿用原文件换行**：三栏合并内部用 LF 行工作，`writeResolution` 必须检测原冲突文件的 CRLF / 结尾换行并还原，否则 Windows 上解决一次 CRLF 冲突会把整个文件重写成 LF。
 
 ---
 

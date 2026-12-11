@@ -361,7 +361,7 @@ export async function pushTagTarget(name: string): Promise<void> {
   renderModal();
   try {
     await api.tagPush(repo.path, name);
-    toast(`已推送标签 ${name} 到 origin`, 'success');
+    toast(`已推送标签 ${name}`, 'success');
   } catch (error) {
     report(error);
   } finally {

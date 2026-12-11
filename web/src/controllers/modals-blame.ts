@@ -235,7 +235,7 @@ export async function runRebaseStart(): Promise<void> {
     state.rebaseState = res.state;
     closeModal();
     if (res.conflict) {
-      toast('变基遇到冲突：请在 Changes 解决冲突后点「继续」', 'error');
+      toast('变基遇到冲突：请在 Changes 解决冲突后点「继续变基」', 'error');
       await switchTab('changes');
     } else {
       toast('交互式变基已完成', 'success');

@@ -32,6 +32,10 @@ export const dirName = (path: string): string => {
 /** A stable key for a changes entry: the same file can be staged + unstaged. */
 export const changeKey = (file: FileEntry): string => `${file.group}:${file.path}`;
 
+/** Rename/copy entries must move both the old and new paths together. */
+export const filePaths = (file: FileEntry): string[] =>
+  file.oldPath && file.oldPath !== file.path ? [file.oldPath, file.path] : [file.path];
+
 export const statusLetter = (file: FileEntry): string => {
   if (file.conflict) return 'C';
   return file.status;

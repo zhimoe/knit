@@ -17,7 +17,9 @@ export const renderShelf = (items: ShelfItem[]): string => `
       ? items
           .map(
             (item) => `<div class="shelf-row">
-              <span class="shelf-kind ${item.kind === 'stash' ? 'stash' : ''}">${esc(item.kind)}</span>
+              <span class="shelf-kind ${item.kind === 'stash' ? 'stash' : item.kind === 'snapshot' ? 'snapshot' : ''}">${
+                item.kind === 'snapshot' ? '快照' : esc(item.kind)
+              }</span>
               <div class="shelf-info">
                 <div class="shelf-name">${esc(item.name)}</div>
                 <div class="shelf-sub">${esc(item.subtitle)}</div>
