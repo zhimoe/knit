@@ -68,19 +68,24 @@ jobs:
           TAG="$GITHUB_REF_NAME"
           VERSION="${TAG#v}"
 
-          FILES=()
+          # Flatten the downloaded artifact tree so both the upload names and
+          # SHA256SUMS reference bare file names (`sha256sum -c SHA256SUMS`
+          # must work after a user downloads the release files).
+          mkdir -p release
           while IFS= read -r -d '' file; do
-            FILES+=("$file")
+            cp "$file" "release/$(basename "$file")"
           done < <(find artifacts -type f \
             \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name 'knit-linux-*.tar.gz' \) \
             -print0)
 
+          shopt -s nullglob
+          FILES=(release/*)
           if [[ ${#FILES[@]} -eq 0 ]]; then
             echo "No release artifacts were downloaded; refusing to publish an empty release." >&2
             exit 1
           fi
 
-          sha256sum "${FILES[@]}" > SHA256SUMS
+          (cd release && sha256sum * > ../SHA256SUMS)
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" SHA256SUMS --clobber
