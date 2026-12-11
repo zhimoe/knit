@@ -31,6 +31,7 @@
 - **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](file:///Users/zhimoe/code/knit/src/knit/store.nim)）。
 - **终端必须用 PTY，不能用普通管道**：没有 TTY 时 shell 不打印提示符，行编辑、Ctrl-C、TUI 程序都会失效（看起来像“终端不可用”）。POSIX 用 `posix_openpt` + `fork`/`execve`，Windows 用 ConPTY。
 - **PTY 输出必须按原始字节传输**：不要先 `decodeProcessOutput` 再分块——跨块的 UTF-8 字符、ANSI/OSC 序列会被破坏。宿主只做 base64，xterm.js 负责解码与终端状态机。
+- **ConPTY 的 PTY 侧管道必须在 `CreateProcess` 之后关闭**：`CreatePseudoConsole` 返回后立刻 `CloseHandle(inputRead/outputWrite)` 会让子进程在连接 pseudoconsole 时拿到无效句柄，直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出。正确顺序是：CreatePseudoConsole → CreateProcess（带 pseudoconsole attribute）→ 关闭 PTY 侧句柄。
 - **ConPTY 子进程退出不会自动关闭输出管道**：`PeekNamedPipe` 在子进程退出后仍可能一直返回 0 数据，reader 线程永远读不到 EOF，`waitPty`/`closePty` 不会执行，Windows CI 会卡在终端测试直到超时。`readPty` 必须用 `WaitForSingleObject(processHandle, 0)` 观察子进程，退出后短暂 drain 再返回 `PtyEof`。
 - **传给 `CreateProcessW` 的环境块必须按变量名（大小写不敏感）排序**：Windows 使用有序环境块；未排序的自定义环境块可能让子进程在 DLL 初始化阶段直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出。`buildEnvBlock` 必须先排序再序列化。
 - **PTY 输入必须分块并串行发送**：`xterm.onData` 在大粘贴时会一次给出整段文本；直接发送会超过 256 KB 限制，且 nimi 工作池并发处理 `Term.write` 会打乱按键顺序。前端按 48 KB 分块，并在每个标签内用 Promise 链串行调用；`term:started` 之前的按键留在 `pendingInput`。

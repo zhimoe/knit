@@ -175,9 +175,10 @@ when defined(windows):
       discard closeHandle(outputRead)
       discard closeHandle(outputWrite)
       raiseOSError(OSErrorCode(getLastError().int))
-    # ConPTY owns the child-side ends.
-    discard closeHandle(inputRead)
-    discard closeHandle(outputWrite)
+    # Keep the PTY-side pipe ends open until CreateProcessW has attached the
+    # child. Closing them before the child connects leaves the pseudoconsole
+    # with an invalid handle and the child dies with 0xC0000142
+    # (STATUS_DLL_INIT_FAILED).
 
     var attrList: pointer
     var attrSize: SIZE_T
@@ -192,6 +193,8 @@ when defined(windows):
         deleteProcThreadAttributeList(attrList)
       dealloc(attrList)
       closePseudoConsole(hpc)
+      discard closeHandle(inputRead)
+      discard closeHandle(outputWrite)
       discard closeHandle(inputWrite)
       discard closeHandle(outputRead)
       raiseOSError(OSErrorCode(getLastError().int))
@@ -218,10 +221,16 @@ when defined(windows):
     dealloc(attrList)
     if ok == 0:
       closePseudoConsole(hpc)
+      discard closeHandle(inputRead)
+      discard closeHandle(outputWrite)
       discard closeHandle(inputWrite)
       discard closeHandle(outputRead)
       raiseOSError(OSErrorCode(getLastError().int))
     discard closeHandle(pi.hThread)
+    # Now that the child is attached, release the PTY-side ends so the
+    # pseudoconsole can detect a broken channel when the session closes.
+    discard closeHandle(inputRead)
+    discard closeHandle(outputWrite)
 
     result = newPtyProcess()
     result.hpc = hpc
