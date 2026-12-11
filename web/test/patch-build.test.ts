@@ -139,7 +139,7 @@ describe('patch reconstruction', () => {
       );
       repo.apply(['apply', '--cached'], patch);
       expect(repo.git('show', ':new.txt')).toBe('alpha\nbeta');
-      expect(repo.git('status', '--porcelain')).toBe('A  new.txt\n');
+      expect(repo.git('status', '--porcelain').replace(/\r\n/g, '\n')).toBe('A  new.txt\n');
     } finally {
       repo.close();
     }
