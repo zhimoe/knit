@@ -1,121 +1,229 @@
 #!/usr/bin/env python3
-"""Generate Knit app icons (`resources/icon.png` and `resources/knit.ico`).
+"""Generate Knit app icons (`resources/icon.png` and `resources/knit.ico`),
+plus the macOS iconset source PNG used by `scripts/build-macos-app.sh`.
 
-Pure Python 3 with zero third-party dependencies. Shares the exact squircle +
-Git branch artwork used by `scripts/build-macos-app.sh` so Windows and macOS
-builds present an identical brand icon.
+Pure Python 3 with zero third-party dependencies.
+
+Design: a bright sunset-gradient squircle (tangerine -> coral -> hot pink ->
+electric violet) with a bold white "K" monogram. The three strands of the K
+are knitted yarn that terminate in four hollow git-commit nodes, laid over a
+subtle knitted chevron relief. Drawn on a single 512-unit design grid and
+supersampled by signed-distance coverage, so every size stays crisp.
 """
 
+import argparse
 import math
 import os
 import struct
 import sys
 import zlib
 
+DESIGN = 512.0
+
+# Diagonal gradient stops (top-left -> bottom-right). Deliberately bright.
+GRAD_STOPS = (
+    (0.00, (255, 146, 44)),   # tangerine
+    (0.36, (255, 82, 79)),    # coral
+    (0.68, (255, 40, 124)),   # hot pink
+    (1.00, (137, 61, 255)),   # electric violet
+)
+
+# Emblem geometry (design units, 512 grid).
+STROKE_R = 30.0
+STROKES = (
+    (168.0, 140.0, 168.0, 372.0),  # stem
+    (168.0, 256.0, 344.0, 140.0),  # upper arm
+    (168.0, 256.0, 344.0, 372.0),  # lower leg
+)
+NODES = (
+    (168.0, 140.0),
+    (168.0, 372.0),
+    (344.0, 140.0),
+    (344.0, 372.0),
+)
+NODE_OUTER_R = 42.0
+NODE_INNER_R = 16.5
+
+# Knitted relief texture in the background.
+KNIT_COL_W = 74.0
+KNIT_SLOPE = 46.0
+KNIT_PERIOD = 46.0
+KNIT_HALF_W = 3.2
+KNIT_ALPHA = 0.055
+
+# Drop shadow under the mark.
+SHADOW_DY = 8.0
+SHADOW_STRENGTH = 0.28
+SHADOW_COLOR = (86.0, 14.0, 92.0)
+
+MARK_COLOR = (255.0, 253.0, 249.0)
+
+# Precompute normalized stroke vectors: (x1, y1, x2, y2, ux, uy, length).
+_STROKE_DATA = []
+for _x1, _y1, _x2, _y2 in STROKES:
+    _dx, _dy = _x2 - _x1, _y2 - _y1
+    _len = math.hypot(_dx, _dy)
+    _STROKE_DATA.append((_x1, _y1, _x2, _y2, _dx / _len, _dy / _len, _len))
+
+
+def clamp01(v: float) -> float:
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+
+def smoothstep(e0: float, e1: float, x: float) -> float:
+    t = clamp01((x - e0) / (e1 - e0))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def grad_color(t: float) -> tuple:
+    t = clamp01(t)
+    for i in range(len(GRAD_STOPS) - 1):
+        t0, c0 = GRAD_STOPS[i]
+        t1, c1 = GRAD_STOPS[i + 1]
+        if t <= t1:
+            f = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return (
+                c0[0] + (c1[0] - c0[0]) * f,
+                c0[1] + (c1[1] - c0[1]) * f,
+                c0[2] + (c1[2] - c0[2]) * f,
+            )
+    c = GRAD_STOPS[-1][1]
+    return (float(c[0]), float(c[1]), float(c[2]))
+
+
+def squircle_sdf(px: float, py: float, cx: float, cy: float, half: float, rad: float) -> float:
+    qx = abs(px - cx) - (half - rad)
+    qy = abs(py - cy) - (half - rad)
+    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - rad
+
+
+def mark_shape_sdf(fx: float, fy: float) -> float:
+    """Signed distance to the union of strands and node discs."""
+    best = 1e9
+    for (x1, y1, x2, y2, ux, uy, length) in _STROKE_DATA:
+        dx = fx - x1
+        dy = fy - y1
+        t = dx * ux + dy * uy
+        tc = 0.0 if t < 0.0 else (length if t > length else t)
+        d = math.hypot(dx - ux * tc, dy - uy * tc) - STROKE_R
+        if d < best:
+            best = d
+    for (nx, ny) in NODES:
+        d = math.hypot(fx - nx, fy - ny) - NODE_OUTER_R
+        if d < best:
+            best = d
+    return best
+
 
 def render_rgba(size: int) -> bytearray:
+    """Render the icon at `size` x `size` RGBA (straight alpha, row-major)."""
+    scale = size / DESIGN
     w = h = size
     buf = bytearray(w * h * 4)
-    scale = size / 512.0
+    cx = cy = 256.0
+    half = 216.0
+    rad = 98.0
+    tile_lo = 40.0
 
-    def blend(x: int, y: int, r: int, g: int, b: int, a: float) -> None:
-        if x < 0 or x >= w or y < 0 or y >= h or a <= 0.0:
-            return
-        i = (y * w + x) * 4
-        sa = 1.0 if a > 1.0 else a
-        da = buf[i + 3] / 255.0
-        oa = sa + da * (1.0 - sa)
-        if oa <= 0.0:
-            return
-        inv = da * (1.0 - sa)
-        buf[i] = int((r * sa + buf[i] * inv) / oa)
-        buf[i + 1] = int((g * sa + buf[i + 1] * inv) / oa)
-        buf[i + 2] = int((b * sa + buf[i + 2] * inv) / oa)
-        buf[i + 3] = int(oa * 255.0)
+    for py in range(h):
+        fy = (py + 0.5) / scale
+        row = py * w * 4
+        for px in range(w):
+            fx = (px + 0.5) / scale
+            dt = squircle_sdf(fx, fy, cx, cy, half, rad)
+            cov_tile = clamp01(0.5 - dt * scale)
+            if cov_tile <= 0.0:
+                continue
 
-    def squircle_sdf(px: float, py: float, cx: float, cy: float, half: float, rad: float) -> float:
-        qx = abs(px - cx) - (half - rad)
-        qy = abs(py - cy) - (half - rad)
-        return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - rad
+            # --- sunset gradient background ---
+            t = ((fx - tile_lo) + (fy - tile_lo)) / 864.0
+            r, g, b = grad_color(t)
 
-    def dist_seg(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
-        dx, dy = x2 - x1, y2 - y1
-        l2 = dx * dx + dy * dy
-        if l2 == 0.0:
-            return math.hypot(px - x1, py - y1)
-        t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
-        return math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+            # soft glossy glow in the top-left
+            gd = math.hypot(fx - 128.0, fy - 86.0)
+            if gd < 330.0:
+                k = 1.0 - gd / 330.0
+                add = 0.19 * k * k
+                r += (255.0 - r) * add
+                g += (255.0 - g) * add
+                b += (255.0 - b) * add
 
-    # 1. Deep ink-slate squircle background with subtle top sheen
-    pad = 44.0 * scale
-    half = w / 2.0 - pad
-    rad = 96.0 * scale
-    for y in range(h):
-        t = y / float(h)
-        br = int(20 + 12 * (1.0 - t))
-        bg = int(24 + 16 * (1.0 - t))
-        bb = int(34 + 22 * (1.0 - t))
-        for x in range(w):
-            d = squircle_sdf(x + 0.5, y + 0.5, w / 2.0, h / 2.0, half, rad)
-            if d <= 1.5:
-                a = max(0.0, min(1.0, 0.5 - d))
-                if abs(d + 2.0 * scale) < 2.2 * scale:
-                    blend(x, y, 96, 140, 210, a * 0.35)
-                blend(x, y, br, bg, bb, a)
+            # gentle deepen toward bottom-right
+            bd = math.hypot(fx - 470.0, fy - 470.0)
+            if bd < 330.0:
+                k = 1.0 - bd / 330.0
+                mix = 0.12 * k * k
+                r *= 1.0 - mix
+                g *= 1.0 - mix * 0.75
+                b *= 1.0 - mix * 0.25
 
-    # 2. Stylized Git trunk & emerald branch S-curve
-    curve_pts = []
-    for i in range(41):
-        t = i / 40.0
-        u = 1.0 - t
-        x = (u**3 * 176 + 3 * u**2 * t * 176 + 3 * u * t**2 * 332 + t**3 * 332) * scale
-        y = (u**3 * 326 + 3 * u**2 * t * 246 + 3 * u * t**2 * 276 + t**3 * 196) * scale
-        curve_pts.append((x, y))
+            # subtle knitted chevron relief
+            col = fx / KNIT_COL_W
+            tri = abs(col - math.floor(col) - 0.5) * 2.0
+            val = (fy + tri * KNIT_SLOPE) / KNIT_PERIOD
+            f = val - math.floor(val)
+            dg = f * KNIT_PERIOD
+            if dg > KNIT_PERIOD * 0.5:
+                dg = KNIT_PERIOD - dg
+            knit_cov = clamp01(0.5 - (dg - KNIT_HALF_W) * scale)
+            if knit_cov > 0.0:
+                a = knit_cov * KNIT_ALPHA
+                r += (255.0 - r) * a
+                g += (255.0 - g) * a
+                b += (255.0 - b) * a
 
-    lo = int(100 * scale)
-    hi = int(412 * scale)
-    stroke_r = 16.5 * scale
-    for y in range(lo, hi):
-        for x in range(lo, hi):
-            dt = dist_seg(x + 0.5, y + 0.5, 176 * scale, 148 * scale, 176 * scale, 364 * scale)
-            if dt < stroke_r + 1.5:
-                a = max(0.0, min(1.0, stroke_r - dt))
-                blend(x, y, 78, 154, 248, a)
+            # inner rim highlight along the tile edge
+            if dt > -9.0:
+                band = math.exp(-((dt + 2.2) / 2.4) ** 2)
+                add = 0.24 * band
+                r += (255.0 - r) * add
+                g += (255.0 - g) * add
+                b += (255.0 - b) * add
 
-            dc = 1e9
-            for i in range(len(curve_pts) - 1):
-                x1, y1 = curve_pts[i]
-                x2, y2 = curve_pts[i + 1]
-                d = dist_seg(x + 0.5, y + 0.5, x1, y1, x2, y2)
-                if d < dc:
-                    dc = d
-            if dc < stroke_r + 1.5:
-                a = max(0.0, min(1.0, stroke_r - dc))
-                blend(x, y, 56, 211, 159, a)
+            # --- white K mark with hollow node rings ---
+            best_d = 1e9
+            for (x1, y1, x2, y2, ux, uy, length) in _STROKE_DATA:
+                dx = fx - x1
+                dy = fy - y1
+                t = dx * ux + dy * uy
+                tc = 0.0 if t < 0.0 else (length if t > length else t)
+                d = math.hypot(dx - ux * tc, dy - uy * tc) - STROKE_R
+                if d < best_d:
+                    best_d = d
+            stroke_cov = clamp01(0.5 - best_d * scale)
 
-    # 3. Three commit nodes (hollow rings)
-    nodes = [
-        (176 * scale, 148 * scale, (96, 168, 255)),
-        (176 * scale, 364 * scale, (96, 168, 255)),
-        (332 * scale, 196 * scale, (68, 224, 172)),
-    ]
-    outer_r = 34.5 * scale
-    inner_r = 16.5 * scale
-    box_r = int(math.ceil(44 * scale))
-    for nx, ny, col in nodes:
-        y0 = max(0, int(ny - box_r))
-        y1 = min(h, int(ny + box_r + 1))
-        x0 = max(0, int(nx - box_r))
-        x1 = min(w, int(nx + box_r + 1))
-        for y in range(y0, y1):
-            for x in range(x0, x1):
-                d = math.hypot(x + 0.5 - nx, y + 0.5 - ny)
-                if d < outer_r + 1.5:
-                    a = max(0.0, min(1.0, outer_r - d))
-                    blend(x, y, col[0], col[1], col[2], a)
-                if d < inner_r + 1.5:
-                    a = max(0.0, min(1.0, inner_r - d))
-                    blend(x, y, 22, 27, 38, a)
+            ring_out_d = 1e9
+            ring_in_d = 1e9
+            for (nx, ny) in NODES:
+                dd = math.hypot(fx - nx, fy - ny)
+                if dd - NODE_OUTER_R < ring_out_d:
+                    ring_out_d = dd - NODE_OUTER_R
+                if dd - NODE_INNER_R < ring_in_d:
+                    ring_in_d = dd - NODE_INNER_R
+            ring_out_cov = clamp01(0.5 - ring_out_d * scale)
+            ring_in_cov = clamp01(0.5 - ring_in_d * scale)
+
+            mark = max(stroke_cov, ring_out_cov) * (1.0 - ring_in_cov)
+
+            # soft drop shadow
+            if mark < 1.0:
+                sd = mark_shape_sdf(fx, fy - SHADOW_DY)
+                sa = (1.0 - smoothstep(-4.0, 17.0, sd)) * SHADOW_STRENGTH
+                if sa > 0.0:
+                    r = r * (1.0 - sa) + SHADOW_COLOR[0] * sa
+                    g = g * (1.0 - sa) + SHADOW_COLOR[1] * sa
+                    b = b * (1.0 - sa) + SHADOW_COLOR[2] * sa
+
+            if mark > 0.0:
+                r = r * (1.0 - mark) + MARK_COLOR[0] * mark
+                g = g * (1.0 - mark) + MARK_COLOR[1] * mark
+                b = b * (1.0 - mark) + MARK_COLOR[2] * mark
+
+            i = row + px * 4
+            buf[i] = int(r + 0.5)
+            buf[i + 1] = int(g + 0.5)
+            buf[i + 2] = int(b + 0.5)
+            buf[i + 3] = int(cov_tile * 255.0 + 0.5)
 
     return buf
 
@@ -242,8 +350,23 @@ def write_ico(path: str, base_512: bytearray) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate Knit app icons")
+    parser.add_argument("out_dir", nargs="?", help="output directory for icon.png + knit.ico")
+    parser.add_argument("--png", help="write a single PNG at this path instead")
+    parser.add_argument("--size", type=int, default=1024, help="pixel size for --png (default 1024)")
+    args = parser.parse_args()
+
+    if args.png:
+        png_path = args.png
+        os.makedirs(os.path.dirname(os.path.abspath(png_path)), exist_ok=True)
+        base = render_rgba(args.size)
+        with open(png_path, "wb") as f:
+            f.write(encode_png(base, args.size))
+        print(f"Generated {png_path} ({os.path.getsize(png_path)} bytes)")
+        return
+
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, "resources")
+    out_dir = args.out_dir if args.out_dir else os.path.join(root, "resources")
     os.makedirs(out_dir, exist_ok=True)
     png_path = os.path.join(out_dir, "icon.png")
     ico_path = os.path.join(out_dir, "knit.ico")

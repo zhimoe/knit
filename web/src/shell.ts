@@ -55,9 +55,23 @@ export const shellHtml = `
     <header class="titlebar">
       <div class="brand" aria-label="Knit">
         <span class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="7" cy="5.5" r="2.2"/><circle cx="7" cy="18.5" r="2.2"/><circle cx="17" cy="8" r="2.2"/>
-            <path d="M7 7.7v8.6M17 10.2c0 3.4-2.7 4.4-6.2 4.4H7"/>
+          <svg viewBox="0 0 24 24" fill="none">
+            <defs>
+              <mask id="knitBrandMask">
+                <rect width="24" height="24" fill="#fff"/>
+                <circle cx="7.11" cy="5.56" r="0.95" fill="#000"/>
+                <circle cx="7.11" cy="18.44" r="0.95" fill="#000"/>
+                <circle cx="16.89" cy="5.56" r="0.95" fill="#000"/>
+                <circle cx="16.89" cy="18.44" r="0.95" fill="#000"/>
+              </mask>
+            </defs>
+            <g mask="url(#knitBrandMask)" fill="currentColor">
+              <path d="M7.11 5.56V18.44M7.11 12 16.89 5.56M7.11 12 16.89 18.44" stroke="currentColor" stroke-width="3.33" stroke-linecap="round"/>
+              <circle cx="7.11" cy="5.56" r="2.33"/>
+              <circle cx="7.11" cy="18.44" r="2.33"/>
+              <circle cx="16.89" cy="5.56" r="2.33"/>
+              <circle cx="16.89" cy="18.44" r="2.33"/>
+            </g>
           </svg>
         </span>
         <span class="brand-name">Knit</span>
