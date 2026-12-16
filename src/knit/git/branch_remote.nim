@@ -111,7 +111,7 @@ proc mergeBranch*(repoPath, branch: string): GitResult =
   let clean = branch.strip()
   if clean.len == 0:
     return GitResult(code: -1, error: "缺少要合并的分支名")
-  bookmarkBefore(repoPath, "merge")
+  requireBookmark(repoPath, "merge")
   runGit(repoPath, ["merge", "--no-edit", clean], timeoutMs = 120_000, retryLock = true)
 
 proc mergeAbort*(repoPath: string): GitResult =
@@ -171,7 +171,7 @@ proc rebaseOntoBranch*(repoPath, onto: string): GitResult =
   let clean = onto.strip()
   if clean.len == 0:
     return GitResult(code: -1, error: "目标分支不能为空")
-  bookmarkBefore(repoPath, "rebase")
+  requireBookmark(repoPath, "rebase")
   runGit(repoPath, ["rebase", clean], timeoutMs = 120_000, retryLock = true)
 
 proc listWorktrees*(repoPath: string): GitResult =

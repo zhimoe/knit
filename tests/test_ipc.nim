@@ -218,6 +218,23 @@ suite "IPC: large diff chunk protocol":
     check full{"hunks"}.len == 1
     check full{"path"}.getStr("") == "big.txt"
 
+  test "oversized first line keeps token and splits UTF-8 safely":
+    setup()
+    let repo = makeRepo("ipc-long-line")
+    discard writeAndCommit(repo, "base", "base", "init")
+    let line = repeat("中🚀", 50000)
+    let hash = writeAndCommit(repo, "big.txt", line & "\n", "new")
+    let diff = data("Diff.commit", %*{"path": repo, "hash": hash,
+      "file": "big.txt", "contextLines": 0})["diff"]
+    check diff{"truncated"}.getBool()
+    check diff{"preview", "hunks"}.len == 0
+    var text = ""
+    for i in 0 ..< diff{"chunks"}.getInt():
+      let part = data("Diff.chunk", %*{"token": diff{"token"}.getStr(), "index": i})
+      check part{"count"}.getInt() == diff{"chunks"}.getInt()
+      text.add part{"chunk"}.getStr()
+    check parseJson(text)["hunks"][0]["rows"][0]["text"].getStr() == line
+
 suite "IPC: merge":
   test "state exposes stages and resolve clears the index conflict":
     setup()

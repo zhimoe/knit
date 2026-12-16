@@ -13,6 +13,7 @@ type
     error*: string
     ms*: int64
     timedOut*: bool
+    outputTruncated*: bool
 
   ConsoleEntry* = object
     cmd*: string
@@ -141,6 +142,7 @@ type
     stream: Stream
     buf: ptr SharedBuf
     limit: int
+    truncated: bool
 
 proc appendShared(buf: ptr SharedBuf, src: pointer, n: int) =
   ## Reader threads must not hand GC-managed strings to the worker. They append
@@ -179,7 +181,9 @@ proc drainWorker(ctx: ptr DrainCtx) {.thread.} =
     let n = ctx.stream.readData(addr chunk[0], chunk.len)
     if n <= 0:
       break
-    if n > 0 and ctx.buf.len < ctx.limit:
+    if n > ctx.limit - ctx.buf.len:
+      ctx.truncated = true
+    if ctx.buf.len < ctx.limit:
       let take = min(n, ctx.limit - ctx.buf.len)
       appendShared(ctx.buf, addr chunk[0], take)
     # Once the cap is hit we keep draining but stop buffering: the child must
@@ -293,6 +297,7 @@ proc runGitOnce(cwd: string, args: openArray[string], stdin = "",
   let outText = takeShared(addr outBuf)
   let errText = takeShared(addr errBuf)
   result.code = code
+  result.outputTruncated = outCtx.truncated
   result.output = decodeProcessOutput(outText)
   result.error = decodeProcessOutput(errText & waitError)
   result.ms = elapsed

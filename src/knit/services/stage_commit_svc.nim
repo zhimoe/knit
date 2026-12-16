@@ -53,7 +53,8 @@ proc discardWork(args: string, context: IpcCallContext): string =
       let files = strListArg(node, "files")
       discard context.isCancelled
       withWrite(path):
-        result = writeOk(discardFiles(path, files))
+        result = writeOk(discardFiles(path, files, strListArg(node, "directDeletes"),
+                                      checkDeletes = true))
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 

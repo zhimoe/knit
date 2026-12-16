@@ -4,6 +4,7 @@ import { api } from './api';
 import { icon } from './views/icons';
 import { esc } from './views/util';
 import { lsGet, lsSet, state } from './state';
+import { applyTerminalTheme } from './terminal-xterm';
 
 let toastTimer = 0;
 export function toast(message: string, tone: 'info' | 'success' | 'error' = 'info'): void {
@@ -64,6 +65,7 @@ export function showPopover(anchor: HTMLElement, key: string, html: string, widt
 export function applyTheme(theme: 'light' | 'dark'): void {
   document.documentElement.dataset.theme = theme;
   lsSet('knit.theme', theme);
+  applyTerminalTheme();
   const btn = document.getElementById('themeToggleBtn');
   if (btn) {
     const isDark = theme === 'dark';

@@ -5,10 +5,11 @@ plus the macOS iconset source PNG used by `scripts/build-macos-app.sh`.
 Pure Python 3 with zero third-party dependencies.
 
 Design: a bright sunset-gradient squircle (tangerine -> coral -> hot pink ->
-electric violet) with a bold white "K" monogram. The three strands of the K
-are knitted yarn that terminate in four hollow git-commit nodes, laid over a
-subtle knitted chevron relief. Drawn on a single 512-unit design grid and
-supersampled by signed-distance coverage, so every size stays crisp.
+electric violet) with a bold white "K" monogram drawn as a git commit graph.
+A central commit node forks two branches off the main stem, with hollow
+commit nodes spaced along every line, laid over a subtle knitted chevron
+relief. Drawn on a single 512-unit design grid and supersampled by
+signed-distance coverage, so every size stays crisp.
 """
 
 import argparse
@@ -36,10 +37,13 @@ STROKES = (
     (168.0, 256.0, 344.0, 372.0),  # lower leg
 )
 NODES = (
-    (168.0, 140.0),
-    (168.0, 372.0),
-    (344.0, 140.0),
-    (344.0, 372.0),
+    (168.0, 140.0),  # stem top
+    (168.0, 256.0),  # fork commit where both branches leave the stem
+    (168.0, 372.0),  # stem bottom
+    (256.0, 198.0),  # upper branch commit
+    (344.0, 140.0),  # upper branch tip
+    (256.0, 314.0),  # lower branch commit
+    (344.0, 372.0),  # lower branch tip
 )
 NODE_OUTER_R = 42.0
 NODE_INNER_R = 16.5

@@ -29,19 +29,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 .sidebar-head-top .eyebrow { margin-bottom: 0; }
 .sidebar-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
-.sidebar-head-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
+.sidebar-head-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--line);
+  flex: none;
 }
 .sidebar-add-btn {
   display: inline-flex;

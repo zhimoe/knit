@@ -39,14 +39,17 @@ import {
 export async function refreshRebaseState(): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
+  const token = repoLoad.token;
   try {
-    state.rebaseState = await api.rebaseState(repo.path);
+    const result = await api.rebaseState(repo.path);
+    if (token !== repoLoad.token || repo.path !== state.selectedPath) return;
+    state.rebaseState = result;
     if (state.tab === 'log') {
       const commits = visibleCommitList();
       $('#logBanner').innerHTML = renderLogBanner(currentLogFilter(commits));
     }
   } catch {
-    state.rebaseState = null;
+    if (token === repoLoad.token && repo.path === state.selectedPath) state.rebaseState = null;
   }
 }
 
@@ -54,10 +57,12 @@ export async function refreshRebaseState(): Promise<void> {
 export async function loadShelf(): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
+  const token = repoLoad.token;
   try {
-    state.shelf = await api.shelfList(repo.path);
+    const items = await api.shelfList(repo.path);
+    if (token === repoLoad.token && repo.path === state.selectedPath) state.shelf = items;
   } catch (error) {
-    report(error);
+    if (token === repoLoad.token && repo.path === state.selectedPath) report(error);
   }
 }
 
@@ -107,7 +112,9 @@ export async function selectRepo(path: string): Promise<void> {
   state.worktree = null;
   state.blame = null;
   state.modal = null;
+  state.shelf = [];
   await resetTerminalTabs();
+  if (token !== repoLoad.token) return;
   state.amend = false;
   state.noVerify = false;
   if (state.termOpen) addTerminalTab();
@@ -131,6 +138,8 @@ export async function selectRepo(path: string): Promise<void> {
   if (firstFile) await openCommitDiff(firstFile);
   if (token !== repoLoad.token) return;
   await loadChanges();
+  if (token !== repoLoad.token) return;
+  if (state.tab === 'shelf') await loadShelf();
   if (token !== repoLoad.token) return;
   void refreshRebaseState();
   render();
@@ -423,19 +432,34 @@ export async function refreshAfterWrite(reloadLog = true): Promise<void> {
 }
 
 
+let rescanInFlight = false;
+
 export async function rescan(): Promise<void> {
-  if (!state.host) return;
+  if (!state.host) {
+    toast('重新扫描失败：工作区尚未初始化', 'error');
+    return;
+  }
+  if (rescanInFlight) {
+    toast('正在重新扫描根目录，请稍候…');
+    return;
+  }
   const extraRoots = state.host.extraRoots ?? [];
   if (!state.host.root && !extraRoots.length) {
     state.repos = [];
     state.selectedPath = '';
     state.busy = null;
     render();
-    toast('工作区为空：请选择根目录或添加仓库');
+    toast('工作区为空：请先选择根目录或添加仓库');
     return;
   }
   const previous = state.selectedPath;
-  state.busy = '扫描中…';
+  rescanInFlight = true;
+  const rescanBtn = document.getElementById('rescanBtn') as HTMLButtonElement | null;
+  if (rescanBtn) {
+    rescanBtn.disabled = true;
+    rescanBtn.classList.add('busy');
+  }
+  state.busy = '正在扫描根目录…';
   renderViewBar();
   try {
     const scan = await api.scan({
@@ -445,7 +469,7 @@ export async function rescan(): Promise<void> {
       scanDepth: state.host.scanDepth,
     });
     state.repos = mergeScanned(scan.repos);
-    state.busy = '刷新状态…';
+    state.busy = '刷新仓库状态…';
     renderViewBar();
     await refreshStatus(scan.repos.map((repo) => repo.path));
     if (!state.selectedPath || !state.repos.some((repo) => repo.path === state.selectedPath)) {
@@ -455,11 +479,19 @@ export async function rescan(): Promise<void> {
         null;
       state.selectedPath = preferred?.path ?? '';
     }
-    toast(`已扫描 ${state.repos.length} 个仓库`, 'success');
+    const excludedCount = state.repos.filter((repo) => state.excluded.includes(repo.path)).length;
+    const detail = excludedCount > 0 ? `，其中 ${excludedCount} 个已排除` : '';
+    toast(`重新扫描完成：共 ${state.repos.length} 个仓库${detail}`, 'success');
   } catch (error) {
-    report(error);
+    const message = error instanceof Error ? error.message : String(error);
+    report(new Error(`重新扫描失败：${message}`));
   } finally {
+    rescanInFlight = false;
     state.busy = null;
+    if (rescanBtn) {
+      rescanBtn.disabled = false;
+      rescanBtn.classList.remove('busy');
+    }
     render();
   }
   if (state.selectedPath) {

@@ -1,6 +1,6 @@
 # `web/src` — Frontend Module Boundaries
 
-Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-prototype/index.html` (zero runtime UI framework, strict TypeScript with `noUnusedLocals` / `noUnusedParameters`).
+Hand-written TypeScript + vanilla DOM frontend with an [offline harness](../test/harness.html) (zero runtime UI framework, strict TypeScript with `noUnusedLocals` / `noUnusedParameters`).
 
 ## Dependency DAG (Bottom → Top)
 
@@ -33,6 +33,6 @@ Hand-written TypeScript + vanilla DOM frontend strictly aligned with `knit-proto
 ## Independent Verification
 
 ```sh
-cd web && bun run build && bunx -p typescript tsc --noEmit
+(cd web && bun test && bun run build && bunx -p typescript tsc --noEmit)
 node scripts/shot.mjs --target web/test/harness.html --out /tmp/shots --hash "" --hash changes --hash merge --hash branches
 ```

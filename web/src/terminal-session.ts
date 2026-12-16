@@ -95,6 +95,7 @@ export async function closeTerminalTab(tabId: string): Promise<void> {
   const sessionId = tab.sessionId;
   disposeTerminal(tabId);
   state.termTabs.splice(index, 1);
+  if (state.termTabs.length === 0) state.termOpen = false;
   if (state.activeTermTab === tabId) {
     state.activeTermTab = state.termTabs[Math.max(0, index - 1)]?.id ?? '';
   }
@@ -114,9 +115,11 @@ export async function stopAllTerminalSessions(): Promise<void> {
 }
 
 export async function resetTerminalTabs(): Promise<void> {
-  await stopAllTerminalSessions();
+  // Detach old tabs before awaiting IPC so a later switch can create its own.
+  const stopping = stopAllTerminalSessions();
   disposeAllTerminals();
   state.termTabs = [];
   state.activeTermTab = '';
   tabSeq = 0;
+  await stopping;
 }

@@ -205,16 +205,10 @@ export function renderDetails(opts: DetailsOptions): string {
           </button>
         </div>
         <div class="meta-actions">
-          <button class="action-btn" type="button" data-action="open-terminal-at-commit">
-            ${icon('terminal')} 终端
-          </button>
-          <button class="action-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">
+          <button class="action-btn" type="button" data-action="expand-diff" title="全页面查看当前所选文件的 diff">
             ${icon('expand')} 全页 diff
           </button>
-          <button class="action-btn" type="button" data-act="cherry" title="将此提交 cherry-pick 到当前分支">Cherry-pick</button>
-          <button class="action-btn" type="button" data-act="revert" title="回滚此提交">Revert</button>
-          <button class="action-btn" type="button" data-act="rebase" title="以此提交为基点启动交互式变基">Rebase -i</button>
-          <button class="action-btn" type="button" data-act="patch" title="导出 patch 到 Shelf">Patch</button>
+          <span class="meta-hint">更多提交操作（Cherry-pick / Revert / Rebase -i / Patch）请右键点击中间的提交</span>
           <span class="spacer"></span>
           <span class="parent-line">${icon('branch')} parent ${parentLinks}</span>
         </div>

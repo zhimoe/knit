@@ -216,6 +216,7 @@ export interface CommitResult {
 }
 
 export interface HostState {
+  smoke?: boolean;
   root: string;
   extraRoots?: string[];
   scanDepth: number;
@@ -224,7 +225,7 @@ export interface HostState {
   selectedRepoId: string;
   diffMode: 'split' | 'unified';
   editor: { command: string; args: string[] };
-  terminal: { shell: string; args: string[] };
+  terminal: { shell: string; args: string[]; fontFamily?: string };
   protectedBranches: string[];
   confirmDangerous: boolean;
   allowNoVerify?: boolean;

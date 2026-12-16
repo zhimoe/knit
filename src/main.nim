@@ -27,6 +27,7 @@ type
 var
   window: Window
   quitWhenReady = false
+  smokePassed = false
   repoWatchers: seq[FileWatcher]
   devWatcher: FileWatcher
 
@@ -68,6 +69,12 @@ proc recordJsError(message: string) =
 proc version(self: Shell): string =
   "knit " & KnitVersion
 
+proc bootFailed(self: Shell) =
+  hostEcho("knit: boot failed")
+  logError("boot", "frontend startup failed")
+  if quitWhenReady:
+    discard postMain(proc() = app.quit())
+
 proc ready(self: Shell, repos: int, ms: int) =
   ## Called by the page once the sidebar has painted (docs/07 M0 0.1).
   let summary = "repos=" & $repos & " ms=" & $ms
@@ -79,15 +86,30 @@ proc ready(self: Shell, repos: int, ms: int) =
       writeFile(smokeOut, "first_paint " & summary & "\n")
     except CatchableError:
       discard
+  smokePassed = true
   app.reportFirstPaint(summary)
   if quitWhenReady and not app.smokeQuitOnReady:
     discard postMain(proc() = app.quit())
+
+when defined(macosx):
+  {.compile: "knit/terminal_font.m".}
+  {.passL: "-framework AppKit -framework Foundation -lobjc".}
+  proc knitTerminalFont(buf: cstring, capacity: cint) {.importc.}
+
+proc terminalFontFamily(): string =
+  when defined(macosx):
+    var buf: array[256, char]
+    knitTerminalFont(cast[cstring](addr buf[0]), buf.len.cint)
+    result = $cast[cstring](addr buf[0])
+  else:
+    result = ""
 
 proc getState(self: Shell): string =
   logInfo("ipc", "Shell.getState")
   let settings = loadSettings()
   let detectedGit = detectGitBinary()
   result = $ %*{
+    "smoke": quitWhenReady,
     "root": settings.root,
     "extraRoots": settings.extraRoots,
     "scanDepth": settings.scanDepth,
@@ -96,7 +118,8 @@ proc getState(self: Shell): string =
     "selectedRepoId": settings.selectedRepoId,
     "diffMode": settings.diffMode,
     "editor": {"command": settings.editorCommand, "args": settings.editorArgs},
-    "terminal": {"shell": settings.terminalShell, "args": settings.terminalArgs},
+    "terminal": {"shell": settings.terminalShell, "args": settings.terminalArgs,
+                 "fontFamily": terminalFontFamily()},
     "protectedBranches": settings.protectedBranches,
     "confirmDangerous": settings.confirmDangerous,
     "allowNoVerify": settings.allowNoVerify,
@@ -425,11 +448,12 @@ when isMainModule:
       if arg in ["--smoke", "--nimi-smoke"]:
         quitWhenReady = true
 
+    if getEnv("NIMI_SMOKE") == "quit": quitWhenReady = true
     logInfo("boot", "starting knit " & KnitVersion)
     enableHostEvents(true)
     registerKnitServices()
     let shell = Shell()
-    bindService(shell, version, ready, getState, setRoot, setSelected,
+    bindService(shell, version, ready, bootFailed, getState, setRoot, setSelected,
                 setExclusions, saveSettings, revealPath, pickRoot, pickExtraRoot,
                 openFile, pickPatch, jsError, setTheme)
 
@@ -487,6 +511,8 @@ when isMainModule:
         app.quit())
 
     app.run()
+    if quitWhenReady and not smokePassed:
+      quit(1)
   except CatchableError as e:
     showFatalError("main", $e.name & ": " & e.msg & "\n" & e.getStackTrace())
     quit(1)

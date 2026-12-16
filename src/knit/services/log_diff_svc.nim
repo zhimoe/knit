@@ -80,21 +80,23 @@ const
   ChunkSize = 96 * 1024
   PreviewByteBudget = 140 * 1024
 
-proc utf8ChunkBounds(text: string, maxBytes: int): seq[tuple[a, b: int]] =
-  ## Partition a UTF-8 string into contiguous slices of at most `maxBytes` bytes
-  ## without splitting multi-byte UTF-8 codepoints.
-  if text.len == 0:
-    return @[(0, 0)]
-  var pos = 0
-  while pos < text.len:
-    var stop = min(text.len, pos + maxBytes)
-    if stop < text.len:
-      while stop > pos and (ord(text[stop]) and 0xC0) == 0x80:
-        dec stop
-      if stop == pos:
-        stop = min(text.len, pos + maxBytes)
-    result.add (pos, stop)
-    pos = stop
+proc chunkCount(size: int64): int =
+  int((size + ChunkSize - 1) div ChunkSize)
+
+proc readChunk(file: File, size: int64, index: int): string =
+  # Align both ends forward to the next UTF-8 boundary. Adjacent requests
+  # agree on their shared boundary without scanning the preceding chunks.
+  let start = index.int64 * ChunkSize
+  let length = int(min(size - start, ChunkSize + 3))
+  file.setFilePos(start)
+  var buf = newString(length)
+  if file.readBuffer(addr buf[0], length) != length:
+    raise newException(IOError, "Diff 分块读取不完整")
+  proc align(pos: int): int =
+    result = pos
+    while result < buf.len and (ord(buf[result]) and 0xC0) == 0x80:
+      inc result
+  buf[align(0) ..< align(min(length, ChunkSize))]
 
 proc blobsDir(): string =
   dataDir() / "blobs"
@@ -108,7 +110,7 @@ proc cleanOldBlobs() =
     return
   let cutoff = getTime() - initDuration(minutes = 10)
   for kind, path in walkDir(dir):
-    if kind == pcFile:
+    if kind == pcFile and path.endsWith(".json"):
       try:
         if getLastModificationTime(path) < cutoff:
           removeFile(path)
@@ -126,8 +128,7 @@ proc diffData(d: DiffFile): string =
   cleanOldBlobs()
   let token = newBlobToken()
   writeFile(blobsDir() / (token & ".json"), text)
-  let bounds = utf8ChunkBounds(text, ChunkSize)
-  let chunks = bounds.len
+  let chunks = chunkCount(text.len)
   var preview: seq[Hunk]
   var rowBudget = 200
   var byteBudget = PreviewByteBudget
@@ -140,7 +141,7 @@ proc diffData(d: DiffFile): string =
       if rowBudget <= 0 or byteBudget <= 0:
         break
       let est = row.text.len + 64
-      if copy.rows.len > 0 and est > byteBudget:
+      if est > byteBudget:
         byteBudget = 0
         break
       copy.rows.add row
@@ -154,7 +155,11 @@ proc diffData(d: DiffFile): string =
   trimmed.token = token
   trimmed.chunks = chunks
   trimmed.previewHunks = preview
-  $toJson(trimmed)
+  result = $toJson(trimmed)
+  # Include JSON escaping, highlight arrays and hunk metadata in the final check.
+  if result.len > InlineLimit:
+    trimmed.previewHunks = @[]
+    result = $toJson(trimmed)
 
 proc diffWork(args: string, context: IpcCallContext): string =
   ## Shared by Diff.commit / Diff.workdir / Diff.context. A present `hash`
@@ -198,17 +203,18 @@ proc chunkWork(args: string, context: IpcCallContext): string =
       let path = blobsDir() / (token & ".json")
       if not fileExists(path):
         return errEnvelope("notFound", "diff 分块已过期，请重新打开")
-      discard context.isCancelled
-      let text = readFile(path)
-      let bounds = utf8ChunkBounds(text, ChunkSize)
-      let count = bounds.len
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let file = open(path, fmRead)
+      defer: file.close()
+      let size = file.getFileSize()
+      let count = chunkCount(size)
       if index < 0 or index >= count:
         return errEnvelope("notFound", "分块序号越界")
-      let (start, stop) = bounds[index]
       var data = newJObject()
       data["index"] = %index
       data["count"] = %count
-      data["chunk"] = %text[start ..< stop]
+      data["chunk"] = %readChunk(file, size, index)
       result = limited(okEnvelope(data), "Diff 分块")
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
@@ -352,6 +358,10 @@ proc blameWork(args: string, context: IpcCallContext): string =
       result = errEnvelope("internal", e.msg)
 
 proc registerLogDiffServices*() =
+  try:
+    cleanOldBlobs()
+  except OSError:
+    discard # A cache maintenance failure must not prevent startup.
   bindBackgroundService("Log", [
     backgroundMethod("list", logWork,
       params = [ParamDef(name: "args", typ: "string")],

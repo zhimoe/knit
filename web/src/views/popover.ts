@@ -332,7 +332,7 @@ export const renderCommandPalette = (
           </button>
           <button class="filter-option" type="button" data-cmd="reset-hard">
             <span class="branch-ico" style="color:var(--red)">${icon('undo')}</span>
-            <span class="filter-option-main"><span style="color:var(--red)">Reset --hard 到 ${esc(commit.shortHash)}（自动快照）…</span><span class="filter-option-sub">丢弃工作区改动</span></span>
+            <span class="filter-option-main"><span style="color:var(--red)">Reset --hard 到 ${esc(commit.shortHash)}（已跟踪改动先保存快照）…</span><span class="filter-option-sub">丢弃工作区改动</span></span>
           </button>`
         : ''
     }

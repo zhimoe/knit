@@ -105,6 +105,7 @@ const call = <T>(method: string, args: unknown, signal?: AbortSignal): Promise<T
 export const api = {
   version: () => guard('Shell.version', () => bridge().call('Shell.version') as Promise<string>),
 
+  bootFailed: () => guard('Shell.bootFailed', () => bridge().call('Shell.bootFailed')),
   ready: (repos: number, ms: number) => guard('Shell.ready', () => bridge().call('Shell.ready', repos, ms)),
 
   hostState: () =>
@@ -253,7 +254,8 @@ export const api = {
   stageFiles: (path: string, files: string[], staged: boolean) =>
     call<{ ok: boolean }>('Stage.files', { path, files, staged }),
 
-  discard: (path: string, files: string[]) => call<{ ok: boolean }>('Stage.discard', { path, files }),
+  discard: (path: string, files: string[], directDeletes: string[]) =>
+    call<{ ok: boolean }>('Stage.discard', { path, files, directDeletes }),
 
   commit: (path: string, message: string, amend: boolean, push: boolean, noVerify = false) =>
     call<CommitResult>('Commit.create', { path, message, amend, push, noVerify }),

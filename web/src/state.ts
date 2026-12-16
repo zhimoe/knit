@@ -90,6 +90,8 @@ export interface BlameView {
 }
 
 export interface DiscardModalState {
+  repoPath: string;
+  head: string;
   targets: FileEntry[];
 }
 

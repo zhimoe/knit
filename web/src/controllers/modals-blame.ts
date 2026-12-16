@@ -127,7 +127,7 @@ export async function resetFromReflog(hash: string, mode: 'soft' | 'mixed' | 'ha
   if (!repo) return;
   const warn =
     mode === 'hard'
-      ? `确定将 HEAD、暂存区与工作区强制重置到 ${hash.slice(0, 7)}？（操作前会自动写入安全快照）`
+      ? `确定将 HEAD、暂存区与工作区强制重置到 ${hash.slice(0, 7)}？（已跟踪改动会先保存快照，未跟踪文件冲突时中止）`
       : `确定执行 git reset --${mode} ${hash.slice(0, 7)}？`;
   const ok = await askConfirm(`Reflog 恢复（--${mode}）`, warn, mode === 'hard');
   if (!ok) {

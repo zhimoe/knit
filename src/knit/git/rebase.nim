@@ -96,7 +96,7 @@ proc rebaseStart*(repoPath, onto: string, todo: seq[RebaseTodoItem]): GitResult 
   ## Run `git rebase -i` driven by generated sequence & message editor scripts.
   if todo.len == 0:
     return GitResult(code: -1, error: "rebase todo 列表为空")
-  bookmarkBefore(repoPath, "rebase")
+  requireBookmark(repoPath, "rebase")
   let gd = gitDirOf(repoPath)
   let workDir = (if gd.len > 0: gd else: repoPath / ".git") / "knit" / "rebase"
   createDir(workDir)

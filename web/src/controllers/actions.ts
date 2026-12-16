@@ -183,7 +183,7 @@ export function openChangeFileContextMenu(file: FileEntry, x: number, y: number)
     ...(file.untracked ? [] : [{ id: 'history', label: '查看文件提交历史', icon: 'history' }]),
     { id: 'd1', divider: true },
     { id: 'gitignore', label: `添加到 .gitignore (${basenameOf(cleanPattern)})`, icon: 'eye-off' },
-    { id: 'discard', label: '放弃更改（自动快照）', icon: 'undo', danger: true },
+    { id: 'discard', label: file.untracked || !repo.head ? '删除文件（无快照）' : '放弃更改（先保存快照）', icon: 'undo', danger: true },
   ];
   mountContextMenu(items, x, y, (id) => {
     void (async () => {
@@ -213,7 +213,7 @@ export function openChangeFileContextMenu(file: FileEntry, x: number, y: number)
           report(error);
         }
       } else if (id === 'discard') {
-        state.modal = { kind: 'discard', data: { targets: [file] } };
+        state.modal = { kind: 'discard', data: { repoPath: repo.path, head: repo.head, targets: [file] } };
         renderModal();
       }
     })();
@@ -533,7 +533,7 @@ export async function runCommandAction(cmd: string): Promise<void> {
     const mode = cmd.replace('reset-', '') as 'soft' | 'mixed' | 'hard';
     const warn =
       mode === 'hard'
-        ? `将工作区和暂存区强制重置到 ${commit.shortHash}（会先创建 stash 快照）。确定继续？`
+        ? `将工作区和暂存区强制重置到 ${commit.shortHash}（已跟踪改动会先保存快照，未跟踪文件冲突时中止）。确定继续？`
         : `将 HEAD 重置到 ${commit.shortHash}（--${mode}）。确定继续？`;
     const ok = await askConfirm(`Reset --${mode}`, warn, mode === 'hard');
     if (!ok) return;

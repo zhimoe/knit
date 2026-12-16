@@ -15,6 +15,9 @@
 }
 .top-chip .ic { width: 12px; height: 12px; }
 .top-chip:hover { color: var(--text); background: var(--panel-2); border-color: #3a3e48; }
+.top-chip:disabled { opacity: .45; cursor: not-allowed; }
+.top-chip:disabled:hover { color: var(--muted); background: rgba(255, 255, 255, .02); border-color: var(--line); }
+.top-chip:disabled:hover .ic { color: var(--muted); }
 .top-chip.busy .ic { animation: spin 1s linear infinite; }
 
 /* Resizable splitters: sidebar, changes tree, terminal */

@@ -111,6 +111,7 @@
 .action-btn.soft { color: #a9c0f7; background: var(--accent-dim); border-color: rgba(91,140,255,.2); }
 .action-btn.soft:hover { background: var(--accent-dim-2); }
 .meta-actions .spacer { flex: 1; }
+.meta-hint { font-size: 9.5px; color: var(--muted-2); }
 .parent-line { display: flex; align-items: center; gap: 5px; font-size: 8.5px; color: var(--muted-2); min-width: 0; overflow: hidden; }
 .parent-line .ic { width: 10px; height: 10px; opacity: .7; flex: none; }
 .parent-link { font-family: var(--mono); font-size: 8.5px; color: var(--muted); padding: 1px 4px; border-radius: 3px; background: rgba(255,255,255,.035); }

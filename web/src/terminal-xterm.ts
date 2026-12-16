@@ -4,9 +4,69 @@
 // kept outside the HTML renderer so normal UI re-renders never destroy them.
 
 import { Terminal } from '@xterm/xterm';
+import type { ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { api } from './api';
 import { state } from './state';
+
+const DARK_TERMINAL_THEME: ITheme = {
+  background: '#141720',
+  foreground: '#d7dbe4',
+  cursor: '#5b8cff',
+  cursorAccent: '#141720',
+  selectionBackground: 'rgba(91, 140, 255, 0.30)',
+  black: '#1b1d24',
+  red: '#f07178',
+  green: '#86c5a3',
+  yellow: '#d3b276',
+  blue: '#76a0e8',
+  magenta: '#c792ea',
+  cyan: '#89ddff',
+  white: '#d7dbe4',
+  brightBlack: '#5c6370',
+  brightRed: '#ff8b92',
+  brightGreen: '#9ed8b8',
+  brightYellow: '#e6c68f',
+  brightBlue: '#8fb4f2',
+  brightMagenta: '#d6a8f5',
+  brightCyan: '#a4e6ff',
+  brightWhite: '#f1f3f8',
+};
+
+const LIGHT_TERMINAL_THEME: ITheme = {
+  background: '#f8fafc',
+  foreground: '#1f2937',
+  cursor: '#2563eb',
+  cursorAccent: '#f8fafc',
+  selectionBackground: 'rgba(37, 99, 235, 0.20)',
+  black: '#24292f',
+  red: '#cf222e',
+  green: '#116329',
+  yellow: '#7d4e00',
+  blue: '#0969da',
+  magenta: '#8250df',
+  cyan: '#1b7c83',
+  white: '#6e7781',
+  brightBlack: '#57606a',
+  brightRed: '#a40e26',
+  brightGreen: '#1a7f37',
+  brightYellow: '#633c01',
+  brightBlue: '#218bff',
+  brightMagenta: '#a475f9',
+  brightCyan: '#3192aa',
+  brightWhite: '#8c959f',
+};
+
+const currentTerminalTheme = (): ITheme =>
+  document.documentElement.dataset.theme === 'dark' ? DARK_TERMINAL_THEME : LIGHT_TERMINAL_THEME;
+
+/** Re-colour every live xterm instance after the app theme flips. */
+export function applyTerminalTheme(): void {
+  const theme = currentTerminalTheme();
+  for (const instance of instances.values()) {
+    instance.terminal.options.theme = theme;
+  }
+}
 
 interface TerminalInstance {
   terminal: Terminal;
@@ -74,27 +134,16 @@ export function mountTerminal(tabId: string, repoPath: string): void {
   pane.appendChild(host);
   body.appendChild(pane);
 
+  const preferredFont = state.host?.terminal?.fontFamily;
+  const fallbackFonts = '"SF Mono", Consolas, DuoCode, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", monospace';
   const terminal = new Terminal({
     cursorBlink: true,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
-    fontSize: 11.5,
+    fontFamily: preferredFont ? `${CSS.escape(preferredFont)}, ${fallbackFonts}` : fallbackFonts,
+    fontSize: 12.5,
     lineHeight: 1.15,
     scrollback: 5000,
     convertEol: false,
-    theme: {
-      background: '#141519',
-      foreground: '#d7dbe4',
-      cursor: '#5b8cff',
-      selectionBackground: 'rgba(91, 140, 255, 0.30)',
-      black: '#1b1d24',
-      red: '#f07178',
-      green: '#86c5a3',
-      yellow: '#d3b276',
-      blue: '#76a0e8',
-      magenta: '#c792ea',
-      cyan: '#89ddff',
-      white: '#d7dbe4',
-    },
+    theme: currentTerminalTheme(),
   });
   const fitAddon = new FitAddon();
   terminal.loadAddon(fitAddon);

@@ -1,7 +1,7 @@
 # 05 · 内置终端
 
 > 底部抽屉提供一个真正的 PTY 终端：在选中仓库的工作区启动用户配置的 shell，
-> 前端用 xterm.js 直接渲染并接收键盘输入。**不接入任何 AI agent / Pi / Codex 功能。**
+> 前端用 xterm.js 渲染并接收键盘输入。
 
 ## 1. 后端
 
@@ -39,8 +39,8 @@ Term.stop → SIGKILL 进程组或 TerminateProcess，读线程 `waitPty` 回收
 ```json
 {
   "terminal": {
-    "shell": "/bin/zsh",     // 留空自动检测 COMSPEC / SHELL
-    "args": ["-i"]           // 可选启动参数
+    "shell": "/bin/zsh",
+    "args": ["-i"]
   }
 }
 ```
@@ -66,6 +66,6 @@ Term.stop → SIGKILL 进程组或 TerminateProcess，读线程 `waitPty` 回收
 ## 5. 安全
 
 - 终端命令由用户自己输入；shell 以当前用户权限运行。
-- 不读取、不注入仓库路径以外的凭据；子进程环境剔除 `GIT_DIR` / `GIT_WORK_TREE` /
+- 子进程继承宿主的部分环境，可能包含凭据。启动前剔除 `GIT_DIR` / `GIT_WORK_TREE` /
   `GIT_INDEX_FILE` / `GIT_PREFIX`，并注入 `KNIT_REPO`、`KNIT_ROOT`。
 - xterm.js 只渲染宿主送来的字节流，不执行其中的内容。

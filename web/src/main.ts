@@ -1,4 +1,4 @@
-// knit front-end entrypoint — strictly aligned with knit-prototype/index.html.
+// Knit frontend entry point.
 //
 // Boot flow: Shell.getState → Repo.cached (instant paint + Shell.ready)
 // → Repo.scan → Repo.status → Log.list + Log.files + Repo.changes.
@@ -57,7 +57,7 @@ async function boot(): Promise<void> {
       null;
     state.selectedPath = pickPreferred()?.path ?? '';
     render();
-    if (cached.length) await signalReady();
+    if (cached.length && !state.host.smoke) await signalReady();
     if (state.selectedPath) void selectRepo(state.selectedPath);
 
     const scan = await api.scan({
@@ -110,7 +110,7 @@ async function boot(): Promise<void> {
         error instanceof Error ? error.message : String(error),
       )}</div></div>`;
     }
-    await signalReady();
+    await api.bootFailed();
   }
 }
 

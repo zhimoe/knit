@@ -1159,11 +1159,11 @@ export function bindEvents(): void {
     const termCloseBtn = target.closest<HTMLElement>('[data-term-close]');
     if (termCloseBtn?.dataset.termClose) {
       const tabId = termCloseBtn.dataset.termClose;
-      void closeTerminalTab(tabId).then(() => {
-        renderTerminalOnly(true);
-        const active = activeTermTab();
-        if (state.termOpen && active) startTerminalSession(active.id);
-      });
+      // The tab is detached synchronously. Don't wait for the PTY to stop.
+      void closeTerminalTab(tabId);
+      renderTerminalOnly(state.termOpen);
+      const active = activeTermTab();
+      if (state.termOpen && active) startTerminalSession(active.id);
       return;
     }
 

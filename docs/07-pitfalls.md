@@ -21,14 +21,14 @@
 ## 2. Knit 后端（Nim / Git / IPC / 并发）
 
 ### 2.1 IPC 载荷与 UTF-8 安全
-- **禁止用原始字节切片截断字符串**（如 `s[0 ..< N]`）：会劈断中文等多字节 UTF-8 字符，导致前端 `JSON.parse` 失败或日志乱码。一律使用 [types.nim](file:///Users/zhimoe/code/knit/src/knit/types.nim) 的 `truncateUtf8(s, maxBytes)`。
-- **单次 IPC 载荷严守 ≤ 256 KB**：
-  - `Diff.chunk` 将 JSON 文本再包一层 JSON 字符串会触发二次转义膨胀（最高接近 2×），分块大小控制在 **96 KB** 且必须按 UTF-8 字符边界切分（[log_diff_svc.nim](file:///Users/zhimoe/code/knit/src/knit/services/log_diff_svc.nim)）。
-  - `previewHunks` 除行数上限（200 行）外必须设**字节预算**（140 KB），避免压缩后的超长单行撑爆 IPC。
+- **禁止用原始字节切片截断字符串**（如 `s[0 ..< N]`）：会劈断中文等多字节 UTF-8 字符，导致前端 `JSON.parse` 失败或日志乱码。一律使用 [types.nim](../src/knit/types.nim) 的 `truncateUtf8(s, maxBytes)`。
+- **调用 limited 的响应上限为 250,000 字节**：
+  - `Diff.chunk` 将 JSON 文本再包一层 JSON 字符串会触发二次转义膨胀（最高接近 2×），分块大小控制在 **96 KB** 且必须按 UTF-8 字符边界切分（[log_diff_svc.nim](../src/knit/services/log_diff_svc.nim)）。
+  - `previewHunks` 除行数上限（200 行）外必须设**字节预算**（140 KB），首行也必须受限，见[回归记录](01-product.md)。
   - `Diff.commit`/`Diff.workdir`/`Diff.range`/`Diff.chunk` 以及 `Branch.pull`/`merge`/`rebase` 返回前统一经过 `limited()`。
 
 ### 2.2 锁、并发与进程生命周期
-- **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](file:///Users/zhimoe/code/knit/src/knit/store.nim)）。
+- **所有 `acquire(lock)` 必须配 `try ... finally: release(lock)`**：Windows 上杀毒软件/文件占用极易导致 `writeJsonAtomic` 抛异常，未配 `finally` 会造成 `indexLock` 永久死锁（[store.nim](../src/knit/store.nim)）。
 - **终端必须用 PTY，不能用普通管道**：没有 TTY 时 shell 不打印提示符，行编辑、Ctrl-C、TUI 程序都会失效（看起来像“终端不可用”）。POSIX 用 `posix_openpt` + `fork`/`execve`，Windows 用 ConPTY。
 - **PTY 输出必须按原始字节传输**：不要先 `decodeProcessOutput` 再分块——跨块的 UTF-8 字符、ANSI/OSC 序列会被破坏。宿主只做 base64，xterm.js 负责解码与终端状态机。
 - **`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE` 的 `lpValue` 是 HPCON 值本身**：`UpdateProcThreadAttribute(..., PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, lpValue, sizeof(HPCON), ...)` 必须传 `cast[pointer](hpc)`，而不是 `addr hpc`。传栈地址会让 Windows 把该地址当成伪控制台句柄，子进程直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出；EchoCon 样例和 hcsshim 都直接传句柄值。
@@ -38,12 +38,12 @@
 - **传给 `CreateProcessW` 的环境块必须按变量名（大小写不敏感）排序**：Windows 使用有序环境块；未排序的自定义环境块可能让子进程在 DLL 初始化阶段直接以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出。`buildEnvBlock` 必须先排序再序列化。
 - **PTY 输入必须分块并串行发送**：`xterm.onData` 在大粘贴时会一次给出整段文本；直接发送会超过 256 KB 限制，且 nimi 工作池并发处理 `Term.write` 会打乱按键顺序。前端按 48 KB 分块，并在每个标签内用 Promise 链串行调用；`term:started` 之前的按键留在 `pendingInput`。
 - **PTY 会话退出后必须 `waitpid`/`WaitForSingleObject` 回收**：只关闭 master/伪控制台不够，否则 macOS/Windows 会留下僵尸或泄漏句柄。
-- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再关闭 PTY/进程句柄；`Term.write`/`resize`/`stop` 也必须在同一把锁内调用 `PtyProcess`，否则会命中已被读线程 `deallocShared` 的指针。`stopPty` 只发信号并置 `closed`，**不能**关闭读线程正在 `select`/`ReadFile` 的 fd/管道句柄（[terminal.nim](file:///Users/zhimoe/code/knit/src/knit/terminal.nim)、[pty.nim](file:///Users/zhimoe/code/knit/src/knit/pty.nim)）。
+- **子进程句柄清理顺序**：退出前先在锁内从 `liveSessions` 删除 `sessionId`，再关闭 PTY/进程句柄；`Term.write`/`resize`/`stop` 也必须在同一把锁内调用 `PtyProcess`，否则会命中已被读线程 `deallocShared` 的指针。`stopPty` 只发信号并置 `closed`，**不能**关闭读线程正在 `select`/`ReadFile` 的 fd/管道句柄（[terminal.nim](../src/knit/terminal.nim)、[pty.nim](../src/knit/pty.nim)）。
 - **detached 线程的 `Thread` 对象不能放在栈上**：Nim 的 `createThread` 把入口与参数存进 `Thread`，detach 后运行时仍会读它直到线程返回；`startWork` 返回后局部 `Thread` 析构会让读线程触发 SIGBUS。用 `allocShared0(sizeof(Thread[T]))` 分配并按进程生命周期保留（每个终端标签一个小槽），OS 在 detach 后自行回收线程栈。
 - **未跟踪大文件必须先查 `getFileSize` 再 `readFile`**：避免工作区出现数百 MB 日志/压缩包时直接 OOM 或卡死（上限 2 MB，超限仅读前 8 KB 判二进制）。
 
 ### 2.3 路径安全、Windows 大小写与配置健壮性
-- **IPC 写/删文件接口必须校验目录边界**：如 `Shelf.drop` / `Shelf.apply` 必须校验目标文件位于 `shelfDir(path)` 且后缀为 `.patch`/`.diff`（[shelf_worktree_svc.nim](file:///Users/zhimoe/code/knit/src/knit/services/shelf_worktree_svc.nim)）；`Shelf.import` 重名序号应插在扩展名之前（`stem-1.patch`），否则 `Shelf.list` 过滤扩展名时会“导入后消失”。
+- **IPC 写/删文件接口必须校验目录边界**：如 `Shelf.drop` / `Shelf.apply` 必须校验目标文件位于 `shelfDir(path)` 且后缀为 `.patch`/`.diff`（[shelf_worktree_svc.nim](../src/knit/services/shelf_worktree_svc.nim)）；`Shelf.import` 重名序号应插在扩展名之前（`stem-1.patch`），否则 `Shelf.list` 过滤扩展名时会“导入后消失”。
 - **Windows 路径比较与盘符根目录**：
   - `normalizePath("C:/")` 必须保留 `C:/`（不能裁剪成相对盘符路径 `C:`）。
   - 缓存键/路径去重/日志脱敏在 Windows 上使用不区分大小写的 `pathKey()` 与 `isPathUnder()`（避免 `C:\` + `\` 拼出 `C:\\` 误拒合法写入）。
@@ -107,13 +107,13 @@
 
 ## 4. 提交前防回归自检清单
 
-每次修改代码后、提交前核对以下 8 条：
+按改动范围选择以下回归项。历史案例与当前未解决的问题请分别参阅本页和[可用性评估](01-product.md)。
 
 1. **Windows 路径**：是否把 `/` 路径直接传给了 Win32 API？是否假设了路径大小写敏感或硬编码 `/` 分割？
-2. **UTF-8 与 256 KB**：有没有直接 `s[0 ..< N]` 截断？新 IPC 返回是否经过 `limited()`？
+2. **UTF-8 与响应大小**：有没有直接 `s[0 ..< N]` 截断？新 IPC 返回是否经过 `limited()`？
 3. **锁与进程**：`acquire(...)` 是否都有 `try ... finally: release(...)`？异步切换仓库是否检查了 `repoLoad.token`？
 4. **0 提交 / 无选中仓库**：空仓库（unborn HEAD）和未选中仓库时，新功能是否会报错或无响应？
 5. **CSS 类名完整度**：新增的所有 `class="..."` 在 `web/src/styles/` 中是否都有对应样式，且在浅色/深色主题下清晰可读？
 6. **窄屏与分栏**：在 `1050×680` 下是否有跨栏溢出、文字裁切或底部被遮挡？
 7. **门禁全绿**：`./scripts/check.sh`（含 `windows-amd64` 交叉检查）+ `nim c -r --hints:off --path:../nimi/src tests/test_all.nim` 全部通过。
-8. **真实窗口冒烟**：`KNIT_WEB=$PWD/web/dist ./knit --smoke` 退出码为 0。
+8. **真实窗口冒烟**：按照 [README](../README.md) 重新构建并运行冒烟，检查退出码、首帧仓库数和启动错误。

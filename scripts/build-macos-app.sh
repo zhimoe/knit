@@ -9,6 +9,8 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+NIMI_SRC="${NIMI_SRC:-../nimi/src}"
+
 ARCH="$(uname -m)"
 APP_NAME="Knit"
 APP_DIR="$ROOT/dist/${APP_NAME}.app"
@@ -24,7 +26,7 @@ command -v bun >/dev/null || { echo "error: bun not found" >&2; exit 1; }
 echo "[1/6] Building frontend (web/dist)..."
 (cd web && bun install --frozen-lockfile && bun run build && bunx -p typescript tsc --noEmit)
 
-echo "[2/6] Compiling native macOS binary ($ARCH, libgit2 + embedded web)..."
+echo "[2/6] Compiling native macOS binary ($ARCH, embedded web, nimi: $NIMI_SRC)..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR/web" "$FW_DIR"
 
@@ -33,7 +35,7 @@ nim c \
   -d:knitEmbedWeb \
   --opt:speed \
   --hints:off \
-  --path:../nimi/src \
+  "--path:$NIMI_SRC" \
   -o:"$BIN" \
   src/main.nim
 
@@ -142,10 +144,7 @@ codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
 # Smoke test the packaged .app directly (without KNIT_WEB override)
-SMOKE_OUT="$(mktemp)"
-KNIT_SMOKE_OUT="$SMOKE_OUT" "$BIN" --smoke
-echo "Smoke result: $(cat "$SMOKE_OUT")"
-rm -f "$SMOKE_OUT"
+sh scripts/test-smoke.sh "$BIN"
 
 echo "[6/6] Creating DMG archive..."
 DMG_PATH="$ROOT/dist/Knit-macos-${ARCH}.dmg"

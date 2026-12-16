@@ -237,3 +237,62 @@ suite "daily branch & remote operations":
     check discardFiles(repo, @["a.txt", "untracked.tmp"]).code == 0
     check readFile(repo / "a.txt") == "ours\n"
     check not fileExists(repo / "untracked.tmp")
+
+suite "destructive operation preflight":
+  test "failed snapshot ref preserves index, worktree and HEAD":
+    let repo = makeRepo("blocked-snapshot")
+    discard writeAndCommit(repo, "a", "old\n", "first")
+    let tip = writeAndCommit(repo, "a", "base\n", "second")
+    writeFile(repo / "a", "index\n")
+    check stageFiles(repo, @["a"], true).code == 0
+    writeFile(repo / "a", "local\n")
+    check runGit(repo, ["update-ref", "refs/knit/snapshots", tip]).code == 0
+    let patch = runGit(repo, ["diff"]).output
+    check discardFiles(repo, @["a"]).code != 0
+    check applyWorkdirPatch(repo, patch).code != 0
+    check resetTo(repo, "HEAD~1", "hard").code != 0
+    check headOf(repo) == tip
+    check readFile(repo / "a") == "local\n"
+    check runGit(repo, ["show", ":a"]).output == "index\n"
+
+  test "hard reset protects untracked and ignored paths including file-directory swaps":
+    let repo = makeRepo("reset-collisions")
+    discard writeAndCommit(repo, "a", "target", "file")
+    let target = writeAndCommit(repo, "b/child", "target", "tree")
+    removeFile(repo / "a")
+    removeDir(repo / "b")
+    writeFile(repo / ".gitignore", "a\n")
+    let tip = commitAll(repo, "remove")
+    writeFile(repo / "a", "ignored")
+    check resetTo(repo, target, "hard").code != 0
+    check readFile(repo / "a") == "ignored"
+    removeFile(repo / "a")
+    createDir(repo / "a")
+    writeFile(repo / "a" / "local", "mine")
+    check resetTo(repo, target, "hard").code != 0
+    check readFile(repo / "a" / "local") == "mine"
+    removeDir(repo / "a")
+    writeFile(repo / "b", "mine")
+    check resetTo(repo, target, "hard").code != 0
+    check readFile(repo / "b") == "mine"
+    check headOf(repo) == tip
+    removeFile(repo / "b")
+    createDir(repo / "b")
+    writeFile(repo / "b" / "child", "mine")
+    check resetTo(repo, target, "hard").code != 0
+    check readFile(repo / "b" / "child") == "mine"
+    moveFile(repo / "b" / "child", repo / "b" / "other")
+    check resetTo(repo, target, "hard").code == 0
+    check readFile(repo / "b" / "other") == "mine"
+    check headOf(repo) == target
+
+  test "stale deletion consent and recreated files cannot bypass snapshots":
+    let repo = makeRepo("stale-discard")
+    discard writeAndCommit(repo, "a", "original", "init")
+    writeFile(repo / "new", "mine")
+    check discardFiles(repo, @["new"], checkDeletes = true).code != 0
+    check readFile(repo / "new") == "mine"
+    check runGit(repo, ["rm", "a"]).code == 0
+    writeFile(repo / "a", "recreated")
+    check discardFiles(repo, @["a"]).code != 0
+    check readFile(repo / "a") == "recreated"

@@ -13,7 +13,8 @@ import {
   unresolvedCount,
   type MergeChoice,
 } from '../views/merge';
-import { changeKey, filePaths } from '../views/util';
+import { changeKey } from '../views/util';
+import { discardPlan, discardSummary } from '../discard';
 import { selectedRepo, state } from '../state';
 import { toast } from '../ui-feedback';
 import {
@@ -151,27 +152,26 @@ export function openDiscardModal(): void {
     toast('先选中要放弃更改的文件');
     return;
   }
-  state.modal = { kind: 'discard', data: { targets } };
+  const repo = selectedRepo();
+  if (!repo) return;
+  state.modal = { kind: 'discard', data: { repoPath: repo.path, head: repo.head, targets } };
   renderModal();
 }
 
 export async function confirmDiscard(): Promise<void> {
   const repo = selectedRepo();
   if (!repo || state.modal?.kind !== 'discard') return;
-  const files = state.modal.data.targets;
-  const paths = Array.from(new Set(files.flatMap((f) => filePaths(f))));
-  const hasTracked = files.some((f) => !f.untracked);
+  const { targets, repoPath, head } = state.modal.data;
   closeModal();
+  if (repo.path !== repoPath || repo.head !== head) {
+    toast('仓库或 HEAD 已变更，请重新确认', 'error');
+    return;
+  }
+  const { paths, directDeletes, snapshots } = discardPlan(head, targets);
   try {
-    await api.discard(repo.path, paths);
-    toast(
-      hasTracked
-        ? repo.head
-          ? `已放弃 ${files.length} 个文件的更改（快照已保存，可在 Shelf 恢复）`
-          : `已放弃 ${files.length} 个文件的更改（仓库尚无提交，未创建快照）`
-        : `已移除 ${files.length} 个未跟踪文件`,
-      'success',
-    );
+    await api.discard(repoPath, paths, directDeletes);
+    if (selectedRepo()?.path !== repoPath) return;
+    toast(discardSummary(snapshots, directDeletes), 'success');
     await loadShelf();
     await refreshAfterWrite(false);
   } catch (error) {

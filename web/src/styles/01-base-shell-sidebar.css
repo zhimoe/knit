@@ -22,8 +22,9 @@
   --red-dim: rgba(224, 108, 114, 0.12);
   --yellow: #d9b56a;
   --purple: #b98ff0;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
-  --mono: "SFMono-Regular", "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --cjk: "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Hiragino Sans GB";
+  --sans: var(--cjk), -apple-system, "Segoe UI", sans-serif;
+  --mono: "SFMono-Regular", "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, var(--cjk), monospace;
   --row-h: 36px;
   --term-h: 216px;
   --radius: 8px;
@@ -62,6 +63,7 @@ mark {
   border-radius: 3px;
   padding: 0 1px;
 }
+code, pre { font-family: var(--mono); }
 kbd {
   font-family: var(--mono);
   font-size: 10px;
@@ -182,6 +184,31 @@ button:focus-visible,
 .cmdbar-text { flex: 1; text-align: left; font-size: 11.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .cmdbar kbd { font-size: 9.5px; }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 9px; }
+.top-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  min-width: 0;
+  max-width: 190px;
+  padding: 0 9px 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--field);
+  color: var(--text);
+}
+.top-repo-lang {
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 5px !important;
+  font-size: 7.5px !important;
+  flex: none;
+}
+.top-repo-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; line-height: 1.15; }
+.top-repo-label { font-size: 8.5px; letter-spacing: 0.04em; color: var(--muted-2); }
+.top-repo-name { font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-repo.empty .top-repo-name { color: var(--muted-2); font-weight: 500; }
+.top-sep { width: 1px; height: 18px; background: var(--line); flex: none; }
 .proto-pill {
   display: inline-flex;
   align-items: center;
@@ -471,11 +498,17 @@ body.resizing-h .repo-row { cursor: col-resize; }
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 2px 10px 2px 4px;
   border-top: 1px solid var(--line-soft);
   color: var(--muted-2);
   font-size: 9px;
   letter-spacing: .01em;
+}
+.sidebar-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
 }
 .foot-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(92,195,143,.07); flex: none; }
 .sidebar-foot .sep { opacity: .5; }
@@ -500,22 +533,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
   min-width: 0;
   overflow: hidden;
 }
-.log-title-row { display: flex; align-items: center; gap: 12px; min-height: 36px; }
-.log-repo { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-.lang-badge {
-  width: 27px; height: 27px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  font-weight: 700;
-  flex: none;
-  border: 1px solid transparent;
-}
-.log-repo-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.log-repo-line { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
-.log-repo-name { font-size: 13.5px; font-weight: 650; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-title-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 36px; }
 .branch-pill {
   height: 18px;
   max-width: 160px;
@@ -533,14 +551,6 @@ body.resizing-h .repo-row { cursor: col-resize; }
 }
 .branch-pill .ic { width: 9px; height: 9px; stroke-width: 2; }
 .branch-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log-repo-path {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  color: var(--muted-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .log-tools { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .mini-search {
   width: 174px;

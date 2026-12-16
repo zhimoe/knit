@@ -44,7 +44,7 @@ import { renderRepoModal } from './views/repo-modal';
 import { renderSettingsModal } from './views/settings';
 import { renderShelf } from './views/shelf';
 import { renderSidebar } from './views/sidebar';
-import { changeKey, dirtyTotal, esc, shortcut } from './views/util';
+import { changeKey, dirtyTotal, esc } from './views/util';
 import { renderWorktreeModal } from './views/worktree';
 import {
   $,
@@ -377,11 +377,39 @@ export function applySidebarCollapsed(): void {
 
 export function renderTopBarState(): void {
   const repo = selectedRepo();
-  const fetchBtn = document.getElementById('fetchBtn');
-  const pullBtn = document.getElementById('pullBtn');
-  const pushBtn = document.getElementById('pushBtn');
+  const fetchBtn = document.getElementById('fetchBtn') as HTMLButtonElement | null;
+  const pullBtn = document.getElementById('pullBtn') as HTMLButtonElement | null;
+  const pushBtn = document.getElementById('pushBtn') as HTMLButtonElement | null;
+  const branchMgrBtn = document.getElementById('branchMgrBtn') as HTMLButtonElement | null;
   const pullBadge = document.getElementById('pullBadge');
   const pushBadge = document.getElementById('pushBadge');
+  const topRepo = document.getElementById('topRepo');
+  const topRepoIcon = document.getElementById('topRepoIcon');
+  const topRepoName = document.getElementById('topRepoName');
+  if (topRepoName) topRepoName.textContent = repo ? repo.name : '未选择';
+  if (topRepoIcon) {
+    if (repo) {
+      const lm = langMeta(repo.lang);
+      topRepoIcon.textContent = lm.short;
+      topRepoIcon.style.background = tint(lm.color, 0.13);
+      topRepoIcon.style.color = lm.color;
+      topRepoIcon.style.borderColor = tint(lm.color, 0.17);
+    } else {
+      topRepoIcon.textContent = '—';
+      topRepoIcon.style.background = '';
+      topRepoIcon.style.color = '';
+      topRepoIcon.style.borderColor = '';
+    }
+  }
+  if (topRepo) {
+    topRepo.classList.toggle('empty', !repo);
+    topRepo.title = repo
+      ? `当前仓库：${repo.path}（右侧 Fetch / Pull / Push / 分支操作仅作用于该仓库）`
+      : '尚未选择仓库';
+  }
+  for (const btn of [fetchBtn, pullBtn, pushBtn, branchMgrBtn]) {
+    if (btn) btn.disabled = !repo;
+  }
   if (fetchBtn) fetchBtn.classList.toggle('busy', state.remoteBusy === 'fetch');
   if (pullBtn) pullBtn.classList.toggle('busy', state.remoteBusy === 'pull');
   if (pushBtn) pushBtn.classList.toggle('busy', state.remoteBusy === 'push');
@@ -480,10 +508,6 @@ export function renderLogArea(): void {
   const listEl = $('#commitList');
   if (!repo) {
     const hasWorkspace = Boolean(state.host?.root) || (state.host?.extraRoots?.length ?? 0) > 0;
-    $('#logRepoName').textContent = hasWorkspace ? '选择一个仓库' : '设置工作区根目录';
-    $('#logRepoPath').textContent = hasWorkspace
-      ? `左侧列表点击一个仓库，或按 ${shortcut('P')} 搜索`
-      : '点击左侧「选择根目录」指向存放 Git 项目的文件夹，或添加已有仓库';
     $('#logFilters').innerHTML = '';
     $('#logBanner').innerHTML =
       state.host?.gitAvailable === false
@@ -500,16 +524,6 @@ export function renderLogArea(): void {
     $('#quickChanges').innerHTML = '';
     return;
   }
-
-  const lm = langMeta(repo.lang);
-  const badge = $('#logRepoIcon');
-  badge.textContent = lm.short;
-  badge.style.background = tint(lm.color, 0.13);
-  badge.style.color = lm.color;
-  badge.style.borderColor = tint(lm.color, 0.17);
-  $('#logRepoName').textContent = repo.name;
-  $('#logBranch').innerHTML = `${icon('branch')}<span>${esc(repo.branch ?? 'detached')}</span>`;
-  $('#logRepoPath').textContent = shortPath(repo.path);
 
   const commitSearch = document.getElementById('commitSearch') as HTMLInputElement | null;
   if (commitSearch && commitSearch.value !== state.filterQuery) commitSearch.value = state.filterQuery;

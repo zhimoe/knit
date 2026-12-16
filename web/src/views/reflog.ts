@@ -31,7 +31,7 @@ export function renderReflogModal({ repo, entries, loading, busy }: ReflogModalO
               } title="git reset --mixed（重置暂存区，保留工作区）">Mixed</button>
               <button class="btn danger" type="button" data-rf-reset="${esc(e.hash)}" data-rf-mode="hard" ${
                 busy ? 'disabled' : ''
-              } title="git reset --hard（强制回退到此状态，自动备份快照）">Hard</button>
+              } title="git reset --hard（强制回退到此状态，已跟踪改动先保存快照）">Hard</button>
             </span>
           </div>`,
           )

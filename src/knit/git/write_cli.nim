@@ -2,43 +2,94 @@
 
 import std/[monotimes, os, sets, strutils, times]
 
+when defined(macosx) or defined(windows):
+  from std/unicode import toLower
+
 import ../types
 import ./runner
 
-proc bookmarkBefore*(repoPath, op: string) =
-  ## docs/04 §8: a durable pointer to the pre-operation HEAD.
-  let head = runGit(repoPath, ["rev-parse", "HEAD"])
-  if head.code == 0 and head.output.strip().len > 0:
-    discard runGit(repoPath, ["update-ref",
-      "refs/knit/before-" & op & "-" & $getTime().toUnix, head.output.strip()],
-      timeoutMs = 30_000)
+proc failed(res: GitResult): bool =
+  res.code != 0 or res.timedOut or res.outputTruncated
+
+proc bookmarkBefore*(repoPath, op: string): GitResult =
+  let head = runGit(repoPath, ["rev-parse", "--verify", "--quiet", "HEAD"])
+  if head.code == 1 and not head.timedOut:
+    return GitResult(code: 0) # unborn branch
+  if head.failed or head.output.strip().len == 0:
+    return GitResult(code: -1, error: "无法检查 HEAD，已取消操作")
+  let name = "refs/knit/before-" & op & "-" & $getTime().toUnix & "-" & $getMonoTime().ticks
+  let saved = runGit(repoPath, ["update-ref", name, head.output.strip(), ""])
+  if saved.failed:
+    return GitResult(code: -1, error: "无法保存 HEAD 书签，已取消操作：" & saved.error)
+
+template requireBookmark*(repoPath, op: string) =
+  let saved = bookmarkBefore(repoPath, op)
+  if saved.code != 0:
+    return saved
 
 proc createStashSnapshot*(repoPath, label: string): string =
   ## Create a detached stash commit without modifying working tree (docs/04 §8).
   let snapshot = runGit(repoPath, ["stash", "create", label], timeoutMs = 30_000)
   let sha = snapshot.output.strip()
-  if snapshot.code == 0 and sha.len > 0:
+  if not snapshot.failed and sha.len > 0:
     let refName = "refs/knit/snapshots/" & $getTime().toUnix & "-" & $getMonoTime().ticks
-    discard runGit(repoPath, ["update-ref", refName, sha], timeoutMs = 30_000)
-    return sha
+    let saved = runGit(repoPath, ["update-ref", refName, sha, ""])
+    if not saved.failed:
+      return sha
   ""
 
+proc resetKey(path: string): string =
+  when defined(macosx) or defined(windows):
+    # Be conservative on platforms where the default filesystem folds case.
+    toLower(normalizePath(path))
+  else:
+    path.strip(leading = false, chars = {'/'})
+
+proc checkResetPaths(repoPath, target: string): GitResult =
+  # Omitting --exclude-standard deliberately includes ignored files.
+  let local = runGit(repoPath, ["ls-files", "--others", "-z"])
+  if local.failed or local.error.len > 0:
+    return GitResult(code: -1, error: "无法检查未跟踪文件，已取消硬重置")
+  if local.output.len == 0: return
+  let tree = runGit(repoPath, ["ls-tree", "-r", "-z", "--name-only", target])
+  if tree.failed or tree.error.len > 0:
+    return GitResult(code: -1, error: "无法读取目标目录树，已取消硬重置")
+  var files, dirs: HashSet[string]
+  for path in tree.output.split('\0'):
+    if path.len == 0: continue
+    let key = resetKey(path)
+    files.incl key
+    for i, c in key:
+      if c == '/': dirs.incl key[0 ..< i]
+  for path in local.output.split('\0'):
+    if path.len == 0: continue
+    let key = resetKey(path)
+    var collision = key in files or key in dirs
+    for i, c in key:
+      if c == '/' and key[0 ..< i] in files:
+        collision = true
+        break
+    if collision:
+      return GitResult(code: -1, error: "硬重置会覆盖未跟踪或忽略的路径，请先移走：" & path)
+
 proc resetTo*(repoPath, rev, mode: string): GitResult =
-  ## Reset HEAD to `rev` with mode `soft | mixed | hard`.
-  ## Hard reset always snapshots dirty state first (docs/04 §8).
   if mode notin ["soft", "mixed", "hard"]:
     return GitResult(code: -1, error: "不支持的 reset 模式：" & mode)
-  bookmarkBefore(repoPath, "reset-" & mode)
+  # Pin moving refs (including reflog expressions) throughout preflight.
+  let resolved = runGit(repoPath, ["rev-parse", "--verify", "--end-of-options", rev & "^{commit}"])
+  if resolved.failed:
+    return GitResult(code: -1, error: "无法解析重置目标：" & rev)
+  let target = resolved.output.strip()
   if mode == "hard":
-    # Untracked files survive `reset --hard`; only tracked/staged changes need
-    # the snapshot. Refuse rather than destroy them if the snapshot fails.
-    let dirty = runGit(repoPath,
-      ["status", "--porcelain", "--untracked-files=no"], okCodes = @[0, 128])
-    if dirty.code == 0 and dirty.output.strip().len > 0:
-      if createStashSnapshot(repoPath, "knit:before-reset-hard").len == 0:
-        return GitResult(code: -1,
-          error: "无法创建安全快照，已取消 reset --hard")
-  runGit(repoPath, ["reset", "--" & mode, rev], timeoutMs = 120_000, retryLock = true)
+    let paths = checkResetPaths(repoPath, target)
+    if paths.code != 0: return paths
+    let dirty = runGit(repoPath, ["status", "--porcelain", "--untracked-files=no"])
+    if dirty.failed or dirty.error.len > 0:
+      return GitResult(code: -1, error: "无法检查工作区，已取消硬重置")
+    if dirty.output.len > 0 and createStashSnapshot(repoPath, "knit:before-reset-hard").len == 0:
+      return GitResult(code: -1, error: "无法创建安全快照，已取消 reset --hard")
+  requireBookmark(repoPath, "reset-" & mode)
+  runGit(repoPath, ["reset", "--" & mode, target, "--"], timeoutMs = 120_000, retryLock = true)
 
 proc addFile*(repoPath, path: string): GitResult =
   runGit(repoPath, ["add", "--", path], timeoutMs = 120_000)
@@ -88,19 +139,29 @@ proc applyWorkdirPatch*(repoPath, patch: string, reverse = true): GitResult =
   args.add "-"
   result = runGit(repoPath, args, stdin = patch, timeoutMs = 120_000)
 
-proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
+proc discardFiles*(repoPath: string, paths: seq[string],
+                   expectedDeletes: seq[string] = @[], checkDeletes = false): GitResult =
   ## Guarded by the UI: snapshots tracked changes before restoring. Paths that
   ## exist in HEAD are restored from HEAD (this also handles staged deletions
   ## and rename pairs); staged new files are removed from index + worktree;
   ## untracked files are removed from disk.
   if paths.len == 0:
     return GitResult(code: 0)
-  let hasHead = hasHeadCommit(repoPath)
+  let head = runGit(repoPath, ["rev-parse", "--verify", "--quiet", "HEAD"])
+  if head.timedOut or head.code notin [0, 1]:
+    return GitResult(code: -1, error: "无法检查 HEAD，已取消放弃更改")
+  let hasHead = head.code == 0
   var validated: seq[tuple[p, full: string]]
   for rawPath in paths:
-    let p = rawPath.replace('\\', '/')
+    let p = when defined(windows): rawPath.replace('\\', '/')
+            else: rawPath
     if p.len == 0 or p.isAbsolute or ".." in p.split('/'):
       return GitResult(code: -1, error: "拒绝操作仓库之外的路径")
+    var parent = repoPath
+    for component in p.split('/'):
+      if component.toLowerAscii == ".git" or symlinkExists(parent):
+        return GitResult(code: -1, error: "拒绝操作 Git 元数据或通过符号链接访问的路径")
+      parent = parent / component
     let full = normalizedPath(repoPath / p)
     if not isPathUnder(full, repoPath):
       return GitResult(code: -1, error: "拒绝操作仓库之外的路径")
@@ -112,17 +173,21 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
   var headSet = initHashSet[string]()
   if hasHead and pathArgs.len > 0:
     let headRes = runGit(repoPath,
-      @["ls-tree", "-r", "-z", "--name-only", "HEAD", "--"] & pathArgs,
+      @["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--"] & pathArgs,
       timeoutMs = 30_000)
-    if headRes.code == 0:
+    if headRes.failed:
+      return GitResult(code: -1, error: "无法检查文件状态，已取消放弃更改")
+    else:
       for p in headRes.output.split('\0'):
         if p.len > 0:
           headSet.incl p
   var indexSet = initHashSet[string]()
   if pathArgs.len > 0:
-    let indexRes = runGit(repoPath, @["ls-files", "-z", "--"] & pathArgs,
+    let indexRes = runGit(repoPath, @["--literal-pathspecs", "ls-files", "-z", "--"] & pathArgs,
                           okCodes = @[0, 1], timeoutMs = 30_000)
-    if indexRes.code == 0:
+    if indexRes.failed:
+      return GitResult(code: -1, error: "无法检查文件状态，已取消放弃更改")
+    else:
       for p in indexRes.output.split('\0'):
         if p.len > 0:
           indexSet.incl p
@@ -136,6 +201,11 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
     else:
       untracked.add t.p
 
+  if checkDeletes:
+    let direct = if hasHead: untracked else: pathArgs
+    if direct.toHashSet != expectedDeletes.toHashSet:
+      return GitResult(code: -1, error: "文件状态已改变，请刷新后重新确认删除范围")
+
   # Refuse nested repositories and directories that still contain tracked
   # files before mutating anything (discard must only delete untracked paths).
   for t in validated:
@@ -143,10 +213,15 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
       continue
     if dirExists(t.full / ".git") or fileExists(t.full / ".git"):
       return GitResult(code: -1, error: "拒绝删除嵌套 Git 仓库：" & t.p)
-    let trackedUnder = runGit(repoPath, ["ls-files", "-z", "--", t.p],
+    let trackedUnder = runGit(repoPath, ["--literal-pathspecs", "ls-files", "-z", "--", t.p],
                               okCodes = @[0, 1], timeoutMs = 30_000)
-    if trackedUnder.code == 0 and trackedUnder.output.len > 0:
+    if trackedUnder.failed or trackedUnder.output.len > 0:
       return GitResult(code: -1, error: "拒绝删除包含已跟踪文件的目录：" & t.p)
+
+  for t in validated:
+    if t.p in headSet and t.p notin indexSet and
+        (fileExists(t.full) or dirExists(t.full) or symlinkExists(t.full)):
+      return GitResult(code: -1, error: "暂存删除后出现同名未跟踪文件，请先移走：" & t.p)
 
   if hasHead and (trackedHead.len > 0 or stagedNew.len > 0):
     # A tracked discard must never proceed without its safety snapshot.
@@ -156,12 +231,12 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
 
   result = GitResult(code: 0)
   if trackedHead.len > 0:
-    let restored = runGit(repoPath, @["checkout", "HEAD", "--"] & trackedHead,
+    let restored = runGit(repoPath, @["--literal-pathspecs", "checkout", "HEAD", "--"] & trackedHead,
                           timeoutMs = 120_000, retryLock = true)
     if restored.code != 0:
       return restored
   if stagedNew.len > 0:
-    let unstaged = runGit(repoPath, @["rm", "--cached", "-f", "--"] & stagedNew,
+    let unstaged = runGit(repoPath, @["--literal-pathspecs", "rm", "--cached", "-f", "--"] & stagedNew,
                           timeoutMs = 60_000)
     if unstaged.code != 0:
       return unstaged
@@ -170,7 +245,7 @@ proc discardFiles*(repoPath: string, paths: seq[string]): GitResult =
     if headSet.contains(t.p):
       continue
     try:
-      if fileExists(t.full):
+      if symlinkExists(t.full) or fileExists(t.full):
         removeFile(t.full)
       elif dirExists(t.full):
         removeDir(t.full)
@@ -214,7 +289,7 @@ proc parentCount*(repoPath, hash: string): int =
   if parts.len == 0: 0 else: parts.len - 1
 
 proc cherryPick*(repoPath, hash: string): GitResult =
-  bookmarkBefore(repoPath, "cherry-pick")
+  requireBookmark(repoPath, "cherry-pick")
   var args = @["cherry-pick"]
   if parentCount(repoPath, hash) > 1:
     # Merge commits need a mainline; use the first parent like GitHub/GitLab.
@@ -224,7 +299,7 @@ proc cherryPick*(repoPath, hash: string): GitResult =
   runGit(repoPath, args, timeoutMs = 120_000)
 
 proc revertCommit*(repoPath, hash: string): GitResult =
-  bookmarkBefore(repoPath, "revert")
+  requireBookmark(repoPath, "revert")
   var args = @["revert", "--no-commit"]
   if parentCount(repoPath, hash) > 1:
     args.add "-m"
@@ -305,7 +380,7 @@ proc cherryPickMany*(repoPath: string, hashes: seq[string]): GitResult =
       return GitResult(code: -1,
         error: "批量 Cherry-pick 不支持 merge commit，请单独处理 " &
                h[0 ..< min(7, h.len)])
-  bookmarkBefore(repoPath, "cherry-pick")
+  requireBookmark(repoPath, "cherry-pick")
   var args = @["cherry-pick"]
   args.add clean
   runGit(repoPath, args, timeoutMs = 120_000, retryLock = true)

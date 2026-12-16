@@ -9,6 +9,9 @@ export const Shell = {
   ready(repos: number, ms: number): Promise<void> {
     return call("Shell.ready", repos, ms) as Promise<void>;
   },
+  bootFailed(): Promise<void> {
+    return call("Shell.bootFailed") as Promise<void>;
+  },
   getState(): Promise<string> {
     return call("Shell.getState") as Promise<string>;
   },
@@ -72,6 +75,12 @@ export const Repo = {
   addGitignore(args: string): Promise<string> {
     return call("Repo.addGitignore", args) as Promise<string>;
   },
+  getIdentity(args: string): Promise<string> {
+    return call("Repo.getIdentity", args) as Promise<string>;
+  },
+  setIdentity(args: string): Promise<string> {
+    return call("Repo.setIdentity", args) as Promise<string>;
+  },
 } as const;
 
 export const Log = {
@@ -113,6 +122,12 @@ export const Diff = {
   },
 } as const;
 
+export const Blame = {
+  file(args: string): Promise<string> {
+    return call("Blame.file", args) as Promise<string>;
+  },
+} as const;
+
 export const Stage = {
   hunk(args: string): Promise<string> {
     return call("Stage.hunk", args) as Promise<string>;
@@ -146,6 +161,72 @@ export const Commit = {
   },
 } as const;
 
+export const Branch = {
+  fetch(args: string): Promise<string> {
+    return call("Branch.fetch", args) as Promise<string>;
+  },
+  pull(args: string): Promise<string> {
+    return call("Branch.pull", args) as Promise<string>;
+  },
+  push(args: string): Promise<string> {
+    return call("Branch.push", args) as Promise<string>;
+  },
+  checkout(args: string): Promise<string> {
+    return call("Branch.checkout", args) as Promise<string>;
+  },
+  create(args: string): Promise<string> {
+    return call("Branch.create", args) as Promise<string>;
+  },
+  delete(args: string): Promise<string> {
+    return call("Branch.delete", args) as Promise<string>;
+  },
+  merge(args: string): Promise<string> {
+    return call("Branch.merge", args) as Promise<string>;
+  },
+  mergeAbort(args: string): Promise<string> {
+    return call("Branch.mergeAbort", args) as Promise<string>;
+  },
+  rename(args: string): Promise<string> {
+    return call("Branch.rename", args) as Promise<string>;
+  },
+  deleteRemote(args: string): Promise<string> {
+    return call("Branch.deleteRemote", args) as Promise<string>;
+  },
+  rebase(args: string): Promise<string> {
+    return call("Branch.rebase", args) as Promise<string>;
+  },
+  opAction(args: string): Promise<string> {
+    return call("Branch.opAction", args) as Promise<string>;
+  },
+} as const;
+
+export const Tag = {
+  create(args: string): Promise<string> {
+    return call("Tag.create", args) as Promise<string>;
+  },
+  delete(args: string): Promise<string> {
+    return call("Tag.delete", args) as Promise<string>;
+  },
+  push(args: string): Promise<string> {
+    return call("Tag.push", args) as Promise<string>;
+  },
+} as const;
+
+export const Remote = {
+  list(args: string): Promise<string> {
+    return call("Remote.list", args) as Promise<string>;
+  },
+  add(args: string): Promise<string> {
+    return call("Remote.add", args) as Promise<string>;
+  },
+  setUrl(args: string): Promise<string> {
+    return call("Remote.setUrl", args) as Promise<string>;
+  },
+  remove(args: string): Promise<string> {
+    return call("Remote.remove", args) as Promise<string>;
+  },
+} as const;
+
 export const Merge = {
   state(args: string): Promise<string> {
     return call("Merge.state", args) as Promise<string>;
@@ -158,12 +239,30 @@ export const Merge = {
   },
 } as const;
 
+export const Rebase = {
+  plan(args: string): Promise<string> {
+    return call("Rebase.plan", args) as Promise<string>;
+  },
+  state(args: string): Promise<string> {
+    return call("Rebase.state", args) as Promise<string>;
+  },
+  start(args: string): Promise<string> {
+    return call("Rebase.start", args) as Promise<string>;
+  },
+  action(args: string): Promise<string> {
+    return call("Rebase.action", args) as Promise<string>;
+  },
+} as const;
+
 export const Shelf = {
   list(args: string): Promise<string> {
     return call("Shelf.list", args) as Promise<string>;
   },
   save(args: string): Promise<string> {
     return call("Shelf.save", args) as Promise<string>;
+  },
+  stashPush(args: string): Promise<string> {
+    return call("Shelf.stashPush", args) as Promise<string>;
   },
   apply(args: string): Promise<string> {
     return call("Shelf.apply", args) as Promise<string>;
@@ -218,81 +317,6 @@ export const Worktree = {
   },
   prune(args: string): Promise<string> {
     return call("Worktree.prune", args) as Promise<string>;
-  },
-} as const;
-
-export const Blame = {
-  file(args: string): Promise<string> {
-    return call("Blame.file", args) as Promise<string>;
-  },
-} as const;
-
-export const Branch = {
-  fetch(args: string): Promise<string> {
-    return call("Branch.fetch", args) as Promise<string>;
-  },
-  pull(args: string): Promise<string> {
-    return call("Branch.pull", args) as Promise<string>;
-  },
-  push(args: string): Promise<string> {
-    return call("Branch.push", args) as Promise<string>;
-  },
-  checkout(args: string): Promise<string> {
-    return call("Branch.checkout", args) as Promise<string>;
-  },
-  create(args: string): Promise<string> {
-    return call("Branch.create", args) as Promise<string>;
-  },
-  delete(args: string): Promise<string> {
-    return call("Branch.delete", args) as Promise<string>;
-  },
-  merge(args: string): Promise<string> {
-    return call("Branch.merge", args) as Promise<string>;
-  },
-  mergeAbort(args: string): Promise<string> {
-    return call("Branch.mergeAbort", args) as Promise<string>;
-  },
-} as const;
-
-export const Tag = {
-  create(args: string): Promise<string> {
-    return call("Tag.create", args) as Promise<string>;
-  },
-  delete(args: string): Promise<string> {
-    return call("Tag.delete", args) as Promise<string>;
-  },
-  push(args: string): Promise<string> {
-    return call("Tag.push", args) as Promise<string>;
-  },
-} as const;
-
-export const Remote = {
-  list(args: string): Promise<string> {
-    return call("Remote.list", args) as Promise<string>;
-  },
-  add(args: string): Promise<string> {
-    return call("Remote.add", args) as Promise<string>;
-  },
-  setUrl(args: string): Promise<string> {
-    return call("Remote.setUrl", args) as Promise<string>;
-  },
-  remove(args: string): Promise<string> {
-    return call("Remote.remove", args) as Promise<string>;
-  },
-} as const;
-
-export const Rebase = {
-  plan(args: string): Promise<string> {
-    return call("Rebase.plan", args) as Promise<string>;
-  },
-  state(args: string): Promise<string> {
-    return call("Rebase.state", args) as Promise<string>;
-  },
-  start(args: string): Promise<string> {
-    return call("Rebase.start", args) as Promise<string>;
-  },
-  action(args: string): Promise<string> {
-    return call("Rebase.action", args) as Promise<string>;
   },
 } as const;
 

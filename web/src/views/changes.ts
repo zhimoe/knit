@@ -1,3 +1,4 @@
+import { discardPlan } from '../discard';
 import type { Draft } from '../draft';
 import type { DiffFile, FileEntry, ImagePreview, Repo, RepoOpState } from '../types';
 import { absTime, icon } from './icons';
@@ -212,7 +213,7 @@ export function renderChangesTreePanel(
       </label>
       <span class="change-count" id="changeCount">${staged.length} / ${files.length}</span>
       <button class="discard-btn" id="discardChangesBtn" type="button" data-action="discard-changes"
-        title="放弃当前选中文件的更改（会先保存快照）">
+        title="检查将还原或直接删除的文件">
         ${icon('undo')}<span>放弃更改</span>
       </button>
       <span class="spacer"></span>
@@ -364,10 +365,8 @@ export function renderCommitBox(opts: CommitBoxOptions): string {
 }
 
 export function renderDiscardModal(repo: Repo, targets: FileEntry[]): string {
-  const tracked = targets.filter((f) => !f.untracked);
-  const untracked = targets.filter((f) => f.untracked);
-  const preview = targets.slice(0, 8);
-  const extra = targets.length - preview.length;
+  const { paths, directDeletes, snapshots } = discardPlan(repo.head, targets);
+  const direct = new Set(directDeletes);
 
   return `
     <div class="modal-backdrop" data-modal-backdrop="1">
@@ -375,33 +374,25 @@ export function renderDiscardModal(repo: Repo, targets: FileEntry[]): string {
         <div class="modal-head">
           <span class="modal-head-icon danger">${icon('undo')}</span>
           <span class="modal-head-text">
-            <span class="modal-title">放弃 ${targets.length} 个文件的本地更改？</span>
+            <span class="modal-title">放弃 ${paths.length} 个文件的本地更改？</span>
             <span class="modal-sub">${esc(repo.name)} · ${esc(repo.branch ?? 'detached')}</span>
           </span>
         </div>
         <div class="modal-body">
           <div class="discard-warn">
             ${icon('undo')}
-            已跟踪文件会先自动保存 stash 快照再执行 <code>git restore</code>；未跟踪文件将从工作区直接移除。
+            ${snapshots.length ? `${snapshots.length} 个路径先保存快照，再还原到 HEAD。` : ''}
+            ${directDeletes.length ? `${directDeletes.length} 个路径直接删除，无法从 Shelf 恢复。` : ''}
           </div>
           <div class="discard-list">
-            ${preview
-              .map(
-                (f) => `<div class="discard-item">
-                  <span class="fstat ${statusClass(f)}">${statusClass(f)}</span>
-                  <span class="di-path">${esc(f.path)}</span>
-                  <span style="font-size:9px;color:var(--muted-2)">${f.untracked ? '删除文件' : '还原 HEAD'}</span>
-                </div>`,
-              )
-              .join('')}
-            ${extra > 0 ? `<div class="discard-item more">… 还有 ${extra} 个文件</div>` : ''}
-          </div>
-          <div class="field-hint">
-            包含 ${tracked.length} 个已跟踪文件${untracked.length ? `、${untracked.length} 个未跟踪文件` : ''}。
+            ${paths.map((path) => `<div class="discard-item" title="${esc(path)}">
+              <strong>${direct.has(path) ? '直接删除' : '保存快照'}</strong>
+              <span class="di-path">${esc(path)}</span>
+            </div>`).join('')}
           </div>
         </div>
         <div class="modal-foot">
-          <span class="modal-tip">安全保护：已跟踪更改写入 refs/knit/snapshots，可在 Shelf 恢复</span>
+          <span class="modal-tip">${repo.head ? "请核对以上路径" : "仓库尚无提交，无法创建快照"}</span>
           <span class="spacer"></span>
           <button class="btn" type="button" data-modal-close="1">取消</button>
           <button class="btn danger" type="button" id="confirmDiscardBtn">放弃更改</button>

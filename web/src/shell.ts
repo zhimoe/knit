@@ -8,6 +8,7 @@ export const shellHtml = `
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
     <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6.5" cy="5" r="2.4"/><circle cx="6.5" cy="19" r="2.4"/><circle cx="17.5" cy="7" r="2.4"/><path d="M6.5 7.4v9.2M17.5 9.4c0 3.6-2.9 4.9-6.6 4.9H6.5"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/></symbol>
+    <symbol id="i-folder-search" viewBox="0 0 24 24"><path d="M10 19H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v3"/><circle cx="15.5" cy="15" r="4"/><path d="m18.5 18 3.5 3.5"/></symbol>
     <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z"/><path d="M12 11.5v5M9.5 14h5"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
@@ -30,7 +31,7 @@ export const shellHtml = `
     <symbol id="i-merge" viewBox="0 0 24 24"><circle cx="7" cy="5" r="2.4"/><circle cx="7" cy="19" r="2.4"/><circle cx="17" cy="19" r="2.4"/><path d="M7 7.4v9.2M17 16.6v-3a6 6 0 0 0-6-6H7"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></symbol>
     <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5"/></symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M10.4 2h3.2l.6 2.5 1.6.7L18 3.9l2.1 2.1-1.3 2.2.7 1.6 2.5.6v3.2l-2.5.6-.7 1.6 1.3 2.2-2.1 2.1-2.2-1.3-1.6.7-.6 2.5h-3.2l-.6-2.5-1.6-.7L6 20.1 3.9 18l1.3-2.2-.7-1.6-2.5-.6v-3.2l2.5-.6.7-1.6L3.9 6 6 3.9l2.2 1.3 1.6-.7Z"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.5h7.5l4.5 4.5v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V5A1.5 1.5 0 0 1 6 3.5Z"/><path d="M13.5 3.5V8H18"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12h15M13 5.5 19.5 12 13 18.5"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4.5 11.5 9 16"/><path d="M4.5 11.5H14a5.5 5.5 0 0 1 0 11h-3"/></symbol>
@@ -59,17 +60,23 @@ export const shellHtml = `
             <defs>
               <mask id="knitBrandMask">
                 <rect width="24" height="24" fill="#fff"/>
-                <circle cx="7.11" cy="5.56" r="0.95" fill="#000"/>
-                <circle cx="7.11" cy="18.44" r="0.95" fill="#000"/>
-                <circle cx="16.89" cy="5.56" r="0.95" fill="#000"/>
-                <circle cx="16.89" cy="18.44" r="0.95" fill="#000"/>
+                <circle cx="7.11" cy="5.56" r="0.92" fill="#000"/>
+                <circle cx="7.11" cy="12" r="0.92" fill="#000"/>
+                <circle cx="7.11" cy="18.44" r="0.92" fill="#000"/>
+                <circle cx="12" cy="8.78" r="0.92" fill="#000"/>
+                <circle cx="16.89" cy="5.56" r="0.92" fill="#000"/>
+                <circle cx="12" cy="15.22" r="0.92" fill="#000"/>
+                <circle cx="16.89" cy="18.44" r="0.92" fill="#000"/>
               </mask>
             </defs>
             <g mask="url(#knitBrandMask)" fill="currentColor">
               <path d="M7.11 5.56V18.44M7.11 12 16.89 5.56M7.11 12 16.89 18.44" stroke="currentColor" stroke-width="3.33" stroke-linecap="round"/>
               <circle cx="7.11" cy="5.56" r="2.33"/>
+              <circle cx="7.11" cy="12" r="2.33"/>
               <circle cx="7.11" cy="18.44" r="2.33"/>
+              <circle cx="12" cy="8.78" r="2.33"/>
               <circle cx="16.89" cy="5.56" r="2.33"/>
+              <circle cx="12" cy="15.22" r="2.33"/>
               <circle cx="16.89" cy="18.44" r="2.33"/>
             </g>
           </svg>
@@ -83,25 +90,27 @@ export const shellHtml = `
         <kbd>${shortcut('K')}</kbd>
       </button>
       <div class="top-right">
-        <button class="top-chip" id="fetchBtn" type="button" data-action="branch-fetch" title="Fetch 全部远端（git fetch --all --prune）">
+        <span class="top-repo empty" id="topRepo" title="尚未选择仓库">
+          <span class="lang-square top-repo-lang" id="topRepoIcon">—</span>
+          <span class="top-repo-text">
+            <span class="top-repo-label">当前仓库</span>
+            <span class="top-repo-name" id="topRepoName">未选择</span>
+          </span>
+        </span>
+        <span class="top-sep" aria-hidden="true"></span>
+        <button class="top-chip" id="fetchBtn" type="button" data-action="branch-fetch" title="Fetch 当前仓库的全部远端（git fetch --all --prune）" disabled>
           <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch</span>
         </button>
-        <button class="top-chip" id="pullBtn" type="button" data-action="branch-pull" title="拉取当前分支（git pull）">
+        <button class="top-chip" id="pullBtn" type="button" data-action="branch-pull" title="Pull 当前仓库的当前分支（git pull）" disabled>
           <svg class="ic"><use href="#i-arrow-down"></use></svg><span>Pull</span>
           <span class="top-chip-badge behind" id="pullBadge" hidden></span>
         </button>
-        <button class="top-chip" id="pushBtn" type="button" data-action="branch-push" title="推送当前分支（git push）">
+        <button class="top-chip" id="pushBtn" type="button" data-action="branch-push" title="Push 当前仓库的当前分支（git push）" disabled>
           <svg class="ic"><use href="#i-arrow-up"></use></svg><span>Push</span>
           <span class="top-chip-badge ahead" id="pushBadge" hidden></span>
         </button>
-        <button class="top-chip" id="branchMgrBtn" type="button" data-action="open-branches" title="分支 / Tags / Remotes 管理">
+        <button class="top-chip" id="branchMgrBtn" type="button" data-action="open-branches" title="管理当前仓库的分支 / Tags / Remotes" disabled>
           <svg class="ic"><use href="#i-branch"></use></svg><span>分支</span>
-        </button>
-        <button class="top-icon" id="rescanBtn" type="button" data-action="rescan" title="重新扫描根目录">
-          <svg class="ic"><use href="#i-folder"></use></svg>
-        </button>
-        <button class="top-icon" id="settingsBtn" type="button" data-action="open-settings" title="应用设置" aria-label="应用设置">
-          <svg class="ic"><use href="#i-gear"></use></svg>
         </button>
         <button class="top-icon" id="themeToggleBtn" type="button" data-action="toggle-theme" title="切换浅色 / 深色主题" aria-label="切换浅色 / 深色主题">
           <svg class="ic"><use href="#i-moon"></use></svg>
@@ -115,18 +124,20 @@ export const shellHtml = `
           <div class="sidebar-head-top">
             <div class="eyebrow">工作区</div>
             <div class="sidebar-head-actions">
+              <button class="sidebar-add-btn icon-only" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部仓库：对所有已启用仓库执行 git fetch --all --prune" aria-label="Fetch 全部仓库">
+                <svg class="ic"><use href="#i-refresh"></use></svg>
+              </button>
+              <button class="sidebar-add-btn icon-only" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库" aria-label="克隆/新建仓库">
+                <svg class="ic"><use href="#i-plus"></use></svg>
+              </button>
+              <span class="sidebar-head-sep" aria-hidden="true"></span>
+              <button class="sidebar-add-btn icon-only" id="rescanBtn" type="button" data-action="rescan" title="重新扫描根目录，更新仓库列表" aria-label="重新扫描根目录">
+                <svg class="ic"><use href="#i-folder-search"></use></svg>
+              </button>
               <button class="sidebar-add-btn icon-only" id="addRootBtn" type="button" data-action="add-root" title="添加本地目录或已有仓库（补扫主根目录之外/更深层的仓库）" aria-label="添加本地目录或已有仓库">
                 <svg class="ic"><use href="#i-folder-plus"></use></svg>
               </button>
             </div>
-          </div>
-          <div class="sidebar-head-tools">
-            <button class="sidebar-add-btn" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部已启用仓库（git fetch --all --prune）">
-              <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch 全部</span>
-            </button>
-            <button class="sidebar-add-btn" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库">
-              <svg class="ic"><use href="#i-plus"></use></svg><span>克隆/新建</span>
-            </button>
           </div>
           <button class="root-row" type="button" data-action="change-root" title="更换根目录与排除规则">
             <span class="root-icon"><svg class="ic"><use href="#i-folder"></use></svg></span>
@@ -146,7 +157,12 @@ export const shellHtml = `
           <div class="list-meta" id="repoListMeta"></div>
         </div>
         <div class="repo-scroll" id="repoList" role="list"></div>
-        <div class="sidebar-foot" id="sidebarFoot"></div>
+        <div class="sidebar-foot">
+          <button class="top-icon" id="settingsBtn" type="button" data-action="open-settings" title="应用设置" aria-label="应用设置">
+            <svg class="ic"><use href="#i-gear"></use></svg>
+          </button>
+          <div id="sidebarFoot" class="sidebar-summary"></div>
+        </div>
       </aside>
       <div class="sidebar-splitter" id="sidebarSplitter" role="separator" aria-orientation="vertical" tabindex="0" title="拖动调整侧栏宽度（双击重置）"></div>
 
@@ -189,16 +205,6 @@ export const shellHtml = `
           <section class="log-pane" id="logPane" aria-label="提交记录与工作区更改">
             <div class="log-head">
               <div class="log-title-row">
-                <div class="log-repo">
-                  <span class="lang-badge" id="logRepoIcon">—</span>
-                  <div class="log-repo-text">
-                    <div class="log-repo-line">
-                      <span class="log-repo-name" id="logRepoName">…</span>
-                      <button class="branch-pill" id="logBranch" type="button" data-action="open-branches" title="管理分支"><svg class="ic"><use href="#i-branch"></use></svg><span>main</span></button>
-                    </div>
-                    <div class="log-repo-path" id="logRepoPath">…</div>
-                  </div>
-                </div>
                 <div class="log-tools">
                   <label class="mini-search">
                     <svg class="ic"><use href="#i-search"></use></svg>

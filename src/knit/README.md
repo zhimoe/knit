@@ -1,6 +1,6 @@
 # `src/knit` — Host Backend Module Boundaries
 
-This directory implements Knit's native host backend on top of **Nimi v0.8.0** (`--mm:atomicArc --threads:on`).
+This directory implements Knit's native host backend on top of [nimi](https://github.com/zhimoe/nimi) (`--mm:atomicArc --threads:on`).
 UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every module here is safe to call from Nimi's `SharedQueue` background worker pool.
 
 ## Dependency DAG (Bottom → Top)
@@ -17,7 +17,7 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
    - `gitops.nim` + `git/{runner,read_cli,write_cli,branch_remote,rebase}.nim`:
      - `git/runner.nim`: Child-process `git` execution, timeout + tree kill, `index.lock` backoff, and 500-entry shared console ring.
      - `git/read_cli.nim`: Read dispatch (`libgit2` when linked, CLI fallback) + porcelain v2 / numstat / blame / reflog parsers.
-     - `git/write_cli.nim`: Stage, hunk/line patch, snapshot-guarded discard/reset, commit, cherry-pick, revert, stash/patch, `.gitignore`, binary conflict side.
+     - `git/write_cli.nim`: Stage, hunk/line patch, discard/reset with [snapshot limitations](../../docs/04-git-layer.md), commit, cherry-pick, revert, stash/patch, `.gitignore`, binary conflict side.
      - `git/branch_remote.nim`: Fetch, pull, push, branch, merge, tag, remote, worktree, clone/init.
      - `git/rebase.nim`: Interactive `git rebase -i` plan, state inspection, and sequence/message editor script runner.
 
@@ -30,7 +30,7 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
 
 4. **Background IPC Services**
    - `services.nim` + `services/{common,repo_svc,log_diff_svc,stage_commit_svc,branch_remote_svc,rebase_merge_svc,shelf_worktree_svc}.nim`:
-     - `common.nim`: Shared JSON argument decoders, 250 KB payload guard, stderr-to-kind mapping, and 64-stripe per-repo write locks.
+     - `common.nim`: Shared JSON argument decoders, 250,000-byte response guard, stderr-to-kind mapping, and 64-stripe per-repo write locks.
      - Domain `*_svc.nim` modules isolate `Repo`, `Log`/`Diff`/`Blame`, `Stage`/`Commit`, `Branch`/`Tag`/`Remote`, `Merge`/`Rebase`, and `Shelf`/`Worktree`/`Term`/`Git`/`External` so parallel feature work does not collide.
 
 ## Independent Verification
