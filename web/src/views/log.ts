@@ -8,6 +8,21 @@ export const LOG_ROW_HEIGHT = GRAPH_ROW_H;
 const VIRTUAL_THRESHOLD = 120;
 const OVERSCAN = 14;
 
+const WIDE_CHAR_RE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+
+/** Truncate an author name to at most 6 half-width display columns (CJK counts as 2). */
+function shortAuthor(name: string, maxUnits = 6): string {
+  let units = 0;
+  let i = 0;
+  for (const ch of name) {
+    const w = WIDE_CHAR_RE.test(ch) ? 2 : 1;
+    if (units + w > maxUnits) break;
+    units += w;
+    i += ch.length;
+  }
+  return i < name.length ? `${name.slice(0, i)}…` : name;
+}
+
 export interface ParsedRef {
   name: string;
   type: 'branch' | 'tag' | 'remote';
@@ -213,9 +228,9 @@ function renderCommitRow(
         <span class="commit-subject">${highlightMatch(commit.subject, query)}</span>
         ${refs ? '' : `<span class="commit-hash">${esc(commit.shortHash)}</span>`}
       </span>
-      <span class="commit-author-cell">
+      <span class="commit-author-cell" title="${esc(commit.author.name)}">
         ${avatarChip(commit.author.name, 'mini-avatar')}
-        <span class="commit-author-name">${highlightMatch(commit.author.name, query)}</span>
+        <span class="commit-author-name">${highlightMatch(shortAuthor(commit.author.name), query)}</span>
       </span>
       <span class="commit-date-cell">${esc(commitDate(commit))}</span>
     </div>`;

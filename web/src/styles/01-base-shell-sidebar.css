@@ -616,7 +616,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
 .log-cols {
   height: 24px;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 100px 80px;
+  grid-template-columns: 64px minmax(0, 1fr) 62px 80px;
   align-items: center;
   padding: 0 13px;
   margin: 0 -13px;
@@ -637,7 +637,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
   min-width: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 100px 80px;
+  grid-template-columns: 64px minmax(0, 1fr) 62px 80px;
   align-items: center;
   padding: 0 13px;
   cursor: pointer;
