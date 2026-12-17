@@ -9,8 +9,6 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-NIMI_SRC="${NIMI_SRC:-../nimi/src}"
-
 ARCH="$(uname -m)"
 APP_NAME="Knit"
 APP_DIR="$ROOT/dist/${APP_NAME}.app"
@@ -21,12 +19,15 @@ FW_DIR="$CONTENTS/Frameworks"
 BIN="$MACOS_DIR/knit"
 
 command -v nim >/dev/null || { echo "error: nim not found" >&2; exit 1; }
+command -v nimble >/dev/null || { echo "error: nimble not found" >&2; exit 1; }
 command -v bun >/dev/null || { echo "error: bun not found" >&2; exit 1; }
 
 echo "[1/6] Building frontend (web/dist)..."
 (cd web && bun install --frozen-lockfile && bun run build && bunx -p typescript tsc --noEmit)
 
-echo "[2/6] Compiling native macOS binary ($ARCH, embedded web, nimi: $NIMI_SRC)..."
+echo "[2/6] Resolving Nimble dependencies and compiling native macOS binary ($ARCH, embedded web)..."
+nimble install -d
+nimble setup
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RES_DIR/web" "$FW_DIR"
 
@@ -35,7 +36,6 @@ nim c \
   -d:knitEmbedWeb \
   --opt:speed \
   --hints:off \
-  "--path:$NIMI_SRC" \
   -o:"$BIN" \
   src/main.nim
 

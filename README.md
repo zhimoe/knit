@@ -24,15 +24,17 @@ Knit 是多仓库 Git 桌面客户端。选择一个代码目录，即可在同�
 
 ## 本地构建和验证
 
-准备 Nim 2.x、C 编译工具链、[Bun](https://bun.sh/)、Git 和同级的 [nimi 源码](https://github.com/zhimoe/nimi)（`../nimi/src`）。检查脚本还需要 Bash 和 Python 3。macOS 使用 WKWebView，Windows 需要 WebView2，Linux 依赖见 [CI](.github/workflows/ci.yml)。libgit2 可选。
+准备 Nim 2.x、C 编译工具链、[Bun](https://bun.sh/)、Git 和 Nimble。Nimi 以精确提交固定在 `knit.nimble` 与 `nimble.lock` 中，由 Nimble 自动拉取；检查脚本还需要 Bash 和 Python 3。macOS 使用 WKWebView，Windows 需要 WebView2，Linux 依赖见 [CI](.github/workflows/ci.yml)。libgit2 可选。
 
-在仓库根目录执行以下命令。检查脚本会安装前端依赖并生成 web/dist。
+在仓库根目录执行以下命令。脚本会自动运行 `nimble install -d` 与 `nimble setup`；直接运行 `nim c` 前需先执行一次这两条命令以生成 `nimble.paths`。检查脚本会安装前端依赖并生成 web/dist。
 
 ```sh
+nimble install -d
+nimble setup
 ./scripts/check.sh
 out=$(mktemp -d)
-nim c -r --hints:off --path:../nimi/src -d:knitNoLibgit2 -o:"$out/test" tests/test_all.nim
-nim c -d:release -d:knitEmbedWeb --path:../nimi/src -o:"$out/knit" src/main.nim
+nim c -r --hints:off -d:knitNoLibgit2 -o:"$out/test" tests/test_all.nim
+nim c -d:release -d:knitEmbedWeb -o:"$out/knit" src/main.nim
 KNIT_DATA_DIR="$out/data" KNIT_SMOKE_OUT="$out/paint" "$out/knit" --smoke
 cat "$out/paint"
 ```
@@ -50,18 +52,14 @@ cat "$out/paint"
 
 ### macOS 发布版
 
-当前依赖固定使用 nimi 提交 `057ecb8`（`057ecb84fac169be7448a44b6727de622a85a309`）。要隔离同级开发目录的修改，首次运行时将该提交拉取到独立目录；已有该目录时跳过。
+Nimi 依赖的提交固定在 `knit.nimble` 与 `nimble.lock` 中，并由 Nimble 缓存目录隔离，不受同级开发目录修改影响。构建脚本会自动准备依赖。
 
 ```sh
-git init -q .nimi/deps/nimi-057ecb8
-git -C .nimi/deps/nimi-057ecb8 fetch --depth 1 https://github.com/zhimoe/nimi.git 057ecb84fac169be7448a44b6727de622a85a309
-git -C .nimi/deps/nimi-057ecb8 checkout -q FETCH_HEAD
-export NIMI_SRC="$PWD/.nimi/deps/nimi-057ecb8/src"
 ./scripts/check.sh
 ./scripts/build-macos-app.sh
 ```
 
-产物为 `dist/Knit.app` 和 `dist/Knit-macos-<arch>.dmg`。脚本采用本地临时签名。未设置 NIMI_SRC 时默认读取 `../nimi/src`。
+产物为 `dist/Knit.app` 和 `dist/Knit-macos-<arch>.dmg`。脚本采用本地临时签名。
 
 ### Windows 免安装构建
 
@@ -85,7 +83,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 
 ### 维护者发版
 
-同步更新 src/knit/env.nim、nimi.json、installer/knit.iss、resources/knit.rc 中的版本号，并核对 web/package.json。用 `./scripts/check-version-tag.sh v0.6.0` 校验当前版本，发新版时替换为目标版本。
+同步更新 src/knit/env.nim、nimi.json、knit.nimble、installer/knit.iss、resources/knit.rc 中的版本号，并核对 web/package.json。用 `./scripts/check-version-tag.sh v0.6.0` 校验当前版本，发新版时替换为目标版本。
 
 [发布工作流](.github/workflows/release.yml) 检查 tag 与 main 的祖先关系和版本一致性，等待 macOS、Linux 和 Windows 构建任务成功后发布产物与 SHA256SUMS。具体测试和产物以工作流定义为准。
 

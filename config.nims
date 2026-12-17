@@ -30,3 +30,9 @@ when not defined(knitNoLibgit2):
       for flag in libs.strip().splitWhitespace():
         if flag.len > 0:
           switch("passL", flag)
+
+# begin Nimble config (version 2)
+--noNimblePath
+when withDir(thisDir(), system.fileExists("nimble.paths")):
+  include "nimble.paths"
+# end Nimble config

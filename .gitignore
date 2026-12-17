@@ -1,6 +1,8 @@
 # build output
 /dist/
 /.nimi/
+/nimble.paths
+/nimble.develop
 web/dist/
 web/node_modules/
 shots/
@@ -29,3 +31,4 @@ tests/test_host_upgrade
 Thumbs.db
 .idea/
 .vscode/
+nimbledeps

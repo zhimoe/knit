@@ -1,6 +1,7 @@
 ## Regression & smoke verification for docs/03 §7.1 (Nimi background IPC under ARC).
 ##
-##   nim c -r --path:../nimi/src --threads:on --mm:atomicArc scripts/repro_nimi_ipc.nim --smoke
+##   nimble install -d && nimble setup
+##   nim c -r --threads:on --mm:atomicArc scripts/repro_nimi_ipc.nim --smoke
 ##
 ## Fires 60 rapid background IPC calls + host->page push events under
 ## `--mm:atomicArc` and exits cleanly with code 0 when `--smoke` is passed.

@@ -37,7 +37,9 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
 ## Independent Verification
 
 ```sh
+nimble install -d
+nimble setup
 ./scripts/check.sh
-nim c -r --hints:off --path:../nimi/src tests/test_all.nim
-nim c -r --hints:off -d:knitNoLibgit2 --path:../nimi/src tests/test_all.nim
+nim c -r --hints:off tests/test_all.nim
+nim c -r --hints:off -d:knitNoLibgit2 tests/test_all.nim
 ```

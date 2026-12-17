@@ -1,7 +1,8 @@
 ## Native in-process libgit2 benchmark vs docs/01 §4 performance budget.
 ##
 ## Usage:
-##   nim c -r -d:release --hints:off --path:../nimi/src scripts/bench_libgit2.nim [root]
+##   nimble install -d && nimble setup
+##   nim c -r -d:release --hints:off scripts/bench_libgit2.nim [root]
 
 import std/[algorithm, monotimes, os, strformat, strutils, times]
 

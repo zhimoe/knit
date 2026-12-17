@@ -11,8 +11,6 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-NIMI_SRC="${NIMI_SRC:-../nimi/src}"
-
 ARCH="${1:-amd64}"
 case "$ARCH" in
   amd64)
@@ -35,9 +33,33 @@ esac
 
 command -v zig >/dev/null || { echo "error: zig not found" >&2; exit 1; }
 command -v nim >/dev/null || { echo "error: nim not found" >&2; exit 1; }
+command -v nimble >/dev/null || { echo "error: nimble not found" >&2; exit 1; }
 
 echo "[1/5] Building frontend (web/dist)..."
 (cd web && bun install --frozen-lockfile && bun run build && bunx -p typescript tsc --noEmit)
+
+nimble install -d
+nimble setup
+NIMI_SRC=""
+while IFS= read -r line; do
+  case "$line" in
+    --path:\"*\")
+      p="${line#--path:\"}"
+      p="${p%\"}"
+      if [ -d "$p/nimi/core" ]; then
+        NIMI_SRC="$p"
+        break
+      elif [ -d "$p/src/nimi/core" ]; then
+        NIMI_SRC="$p/src"
+        break
+      fi
+      ;;
+  esac
+done < "$ROOT/nimble.paths"
+if [ -z "$NIMI_SRC" ]; then
+  echo "error: Nimi source path not found in nimble.paths" >&2
+  exit 1
+fi
 
 CC_DIR="$(mktemp -d)"
 CACHE_DIR="$(mktemp -d)"
@@ -79,7 +101,6 @@ nim c \
   --clang.linkerexe:"$CC_DIR/cc" \
   --nimcache:"$CACHE_DIR" \
   --hints:off \
-  --path:"$NIMI_SRC" \
   -o:"$OUT_DIR/knit.exe" \
   src/main.nim
 
@@ -89,7 +110,7 @@ if [ "$ARCH" = "arm64" ]; then
 else
   cp "$OUT_DIR/knit.exe" "$ROOT/dist/knit.exe"
 fi
-cp "$ROOT/../nimi/src/nimi/platform/windows/webview2/sdk/$LOADER_ARCH/WebView2Loader.dll" "$OUT_DIR/WebView2Loader.dll"
+cp "$NIMI_SRC/nimi/platform/windows/webview2/sdk/$LOADER_ARCH/WebView2Loader.dll" "$OUT_DIR/WebView2Loader.dll"
 touch "$OUT_DIR/knit.portable"
 
 cat > "$OUT_DIR/README.txt" <<'EOF'

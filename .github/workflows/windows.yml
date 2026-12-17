@@ -20,13 +20,6 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi 057ecb8
-        uses: actions/checkout@v4
-        with:
-          repository: zhimoe/nimi
-          ref: 057ecb84fac169be7448a44b6727de622a85a309
-          path: nimi
-
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
@@ -64,6 +57,26 @@ jobs:
           # Pinned for reproducible `zig cc` builds; bump deliberately, not automatically.
           version: '0.17.1'
 
+      - name: Install Nimi dependency (Nimble)
+        working-directory: knit
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          nimble install -d
+          if ($LASTEXITCODE -ne 0) { throw "nimble install -d failed" }
+          nimble setup
+          if ($LASTEXITCODE -ne 0) { throw "nimble setup failed" }
+          $nimiSrc = $null
+          Get-Content nimble.paths | ForEach-Object {
+            if ($_ -match '^--path:"(.+)"$') {
+              $candidate = $Matches[1]
+              if (Test-Path (Join-Path $candidate "nimi\core")) { $nimiSrc = $candidate }
+              elseif (Test-Path (Join-Path $candidate "src\nimi\core")) { $nimiSrc = Join-Path $candidate "src" }
+            }
+          }
+          if (-not $nimiSrc) { throw "Nimi source path not found in nimble.paths" }
+          "NIMI_SRC=$nimiSrc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Build & typecheck frontend + Nim static check
         working-directory: knit/web
         shell: pwsh
@@ -73,8 +86,8 @@ jobs:
           bun run build
           bunx -p typescript tsc --noEmit
           Set-Location ..
-          nim check --hints:off --warningAsError:UnusedImport:on --path:../nimi/src -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 src/main.nim
-          nim check --hints:off --warningAsError:UnusedImport:on --path:../nimi/src -d:knitNoLibgit2 tests/test_all.nim
+          nim check --hints:off --warningAsError:UnusedImport:on -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 src/main.nim
+          nim check --hints:off --warningAsError:UnusedImport:on -d:knitNoLibgit2 tests/test_all.nim
 
       - name: Run Nim unit tests on real Windows (--mm:atomicArc)
         working-directory: knit
@@ -83,7 +96,7 @@ jobs:
         run: |
           git config --global user.name "knit-ci"
           git config --global user.email "ci@knit.local"
-          nim c -r -d:knitNoLibgit2 --hints:off --path:../nimi/src tests/test_all.nim
+          nim c -r -d:knitNoLibgit2 --hints:off tests/test_all.nim
 
       - name: Run atomicArc background IPC + event stress smoke on WebView2
         working-directory: knit
@@ -92,12 +105,12 @@ jobs:
           $reproDir = Join-Path $env:TEMP "knit-repro-arc"
           if (Test-Path $reproDir) { Remove-Item -Recurse -Force $reproDir }
           New-Item -ItemType Directory -Force -Path $reproDir | Out-Null
-          Copy-Item -Force ..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll "$reproDir\WebView2Loader.dll"
+          Copy-Item -Force "$env:NIMI_SRC\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll" "$reproDir\WebView2Loader.dll"
           # GCC 14 promotes incompatible-pointer-types to an error by
           # default; nimi v0.8.0's clipboard binding passes NU16** where the
           # C header declares const wchar_t**. Downgrade it for this CI build
           # instead of patching the framework (see AGENTS.md rule 5).
-          nim c -d:release --hints:off --path:../nimi/src `
+          nim c -d:release --hints:off `
             --passC:-Wno-error=incompatible-pointer-types `
             -o:"$reproDir\repro.exe" scripts/repro_nimi_ipc.nim
           if ($LASTEXITCODE -ne 0) { throw "repro build failed ($LASTEXITCODE)" }
@@ -125,10 +138,10 @@ jobs:
           nim c -d:release -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
             --passC:-Wno-error=incompatible-pointer-types `
             --passL:-Wl,--subsystem,windows --passL:-s --passL:"$resObj" `
-            --hints:off --path:../nimi/src `
+            --hints:off `
             -o:dist/knit-win64-portable/knit.exe src/main.nim
           if ($LASTEXITCODE -ne 0) { throw "MinGW build failed ($LASTEXITCODE)" }
-          Copy-Item -Force ..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll dist\knit-win64-portable\WebView2Loader.dll
+          Copy-Item -Force "$env:NIMI_SRC\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll" dist\knit-win64-portable\WebView2Loader.dll
           Copy-Item -Force dist\knit-win64-portable\knit.exe dist\knit.exe
           Copy-Item -Force dist\knit-win64-portable\WebView2Loader.dll dist\WebView2Loader.dll
           New-Item -ItemType File -Force -Path dist/knit-win64-portable/knit.portable | Out-Null
@@ -204,7 +217,7 @@ jobs:
             -d:release -d:knitNoLibgit2 -d:knitEmbedWeb -d:knitEmbedWebView2 `
             --passC:-Os --passL:-Wl,--subsystem,windows --passL:-s --passL:"$zigRes" `
             --clang.exe:"$zigRun\zig-cc.cmd" --clang.linkerexe:"$zigRun\zig-cc.cmd" `
-            --nimcache:"$zigRun\cache" --hints:off --path:../nimi/src `
+            --nimcache:"$zigRun\cache" --hints:off `
             -o:"$zigRun\knit.exe" src/main.nim
           if ($LASTEXITCODE -ne 0) { throw "Zig build failed ($LASTEXITCODE)" }
           $zigVer = (Get-Item "$zigRun\knit.exe").VersionInfo

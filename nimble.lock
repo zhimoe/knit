@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "packages": {
+    "nimi": {
+      "version": "#057ecb84fac169be7448a44b6727de622a85a309",
+      "vcsRevision": "057ecb84fac169be7448a44b6727de622a85a309",
+      "url": "https://github.com/zhimoe/nimi",
+      "downloadMethod": "git",
+      "dependencies": [
+        "nim"
+      ],
+      "checksums": {
+        "sha1": "52698dd5ffc4e83f1b915e9d14c240eade8cb7dd"
+      }
+    }
+  },
+  "tasks": {}
+}

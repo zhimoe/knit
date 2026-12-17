@@ -4,7 +4,7 @@
 #   - Nim 2.x + gcc (MinGW x86_64)
 #   - bun (or node) for web/dist
 #   - static libgit2 under $env:LIBGIT2_PREFIX (e.g. C:\msys64\mingw64)
-#   - WebView2Loader.dll in $env:WEBVIEW2_LOADER (or copied from nimi/mygo)
+#   - WebView2Loader.dll in $env:WEBVIEW2_LOADER (or copied from the Nimble-resolved Nimi package)
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
@@ -20,7 +20,26 @@ bun run build
 bunx -p typescript tsc --noEmit
 Pop-Location
 
-Write-Host "[2/4] Compiling PE resources & knit.exe (static libgit2, --mm:atomicArc --threads:on)..."
+Write-Host "[2/4] Resolving Nimble dependencies & compiling PE resources + knit.exe (static libgit2, --mm:atomicArc --threads:on)..."
+# Keep LF endings in the cloned Nimi package so its checksum matches nimble.lock.
+$env:GIT_CONFIG_COUNT = "1"
+$env:GIT_CONFIG_KEY_0 = "core.autocrlf"
+$env:GIT_CONFIG_VALUE_0 = "false"
+nimble install -d
+$nimbleInstallCode = $LASTEXITCODE
+Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0 -ErrorAction SilentlyContinue
+if ($nimbleInstallCode -ne 0) { throw "nimble install -d failed" }
+nimble setup
+if ($LASTEXITCODE -ne 0) { throw "nimble setup failed" }
+$nimiSrc = $null
+Get-Content "nimble.paths" | ForEach-Object {
+  if ($_ -match '^--path:"(.+)"$') {
+    $candidate = $Matches[1]
+    if (Test-Path (Join-Path $candidate "nimi\core")) { $nimiSrc = $candidate }
+    elseif (Test-Path (Join-Path $candidate "src\nimi\core")) { $nimiSrc = Join-Path $candidate "src" }
+  }
+}
+if (-not $nimiSrc) { throw "Nimi source path not found in nimble.paths" }
 New-Item -ItemType Directory -Force -Path dist | Out-Null
 
 $resPassArgs = @()
@@ -41,8 +60,7 @@ $nimArgs = @(
   "-d:knitEmbedWeb",
   "-d:knitEmbedWebView2",
   "--app:gui",
-  "--hints:off",
-  "--path:../nimi/src"
+  "--hints:off"
 ) + $resPassArgs + @(
   "-o:dist/knit.exe",
   "src/main.nim"
@@ -58,9 +76,7 @@ Copy-Item -Recurse -Force "web\dist\*" $resDir
 
 $loaderCandidates = @(
   $env:WEBVIEW2_LOADER,
-  "..\nimi\src\nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll",
-  "..\nimi\dist\WebView2Loader.dll",
-  "..\nimi\mygo\WebView2Loader.dll"
+  (Join-Path $nimiSrc "nimi\platform\windows\webview2\sdk\x64\WebView2Loader.dll")
 ) | Where-Object { $_ -and (Test-Path $_) }
 
 if ($loaderCandidates.Count -gt 0) {

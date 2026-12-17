@@ -115,5 +115,5 @@
 4. **0 提交 / 无选中仓库**：空仓库（unborn HEAD）和未选中仓库时，新功能是否会报错或无响应？
 5. **CSS 类名完整度**：新增的所有 `class="..."` 在 `web/src/styles/` 中是否都有对应样式，且在浅色/深色主题下清晰可读？
 6. **窄屏与分栏**：在 `1050×680` 下是否有跨栏溢出、文字裁切或底部被遮挡？
-7. **门禁全绿**：`./scripts/check.sh`（含 `windows-amd64` 交叉检查）+ `nim c -r --hints:off --path:../nimi/src tests/test_all.nim` 全部通过。
+7. **门禁全绿**：`./scripts/check.sh`（含 `windows-amd64` 交叉检查）+ `nim c -r --hints:off tests/test_all.nim` 全部通过。
 8. **真实窗口冒烟**：按照 [README](../README.md) 重新构建并运行冒烟，检查退出码、首帧仓库数和启动错误。

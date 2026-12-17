@@ -1,6 +1,7 @@
 ## knit — entry point (upgraded to Nimi v0.8.0).
 ##
-##   nim c -r --path:../nimi/src src/main.nim
+##   nimble install -d && nimble setup
+##   nim c -r src/main.nim
 ##   KNIT_DEV=1  …             # watch web/dist and reload the page
 ##   … --smoke                # quit as soon as the first paint reports in
 ##
@@ -360,9 +361,9 @@ when defined(knitEmbedWeb):
 when defined(windows) and defined(knitEmbedWebView2):
   const EmbeddedWebView2Loader =
     when defined(arm64):
-      staticRead("../../nimi/src/nimi/platform/windows/webview2/sdk/arm64/WebView2Loader.dll")
+      staticRead("nimi/platform/windows/webview2/sdk/arm64/WebView2Loader.dll")
     else:
-      staticRead("../../nimi/src/nimi/platform/windows/webview2/sdk/x64/WebView2Loader.dll")
+      staticRead("nimi/platform/windows/webview2/sdk/x64/WebView2Loader.dll")
 
 proc ensureWebView2Loader(): bool =
   result = true
