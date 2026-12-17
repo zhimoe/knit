@@ -99,7 +99,7 @@ proc statusPoolWorker(ctx: ptr StatusPoolCtx) {.thread.} =
 
 proc statusBatch*(paths: seq[string], cancelled: ptr bool = nil,
                   callCtx: IpcCallContext = IpcCallContext()): seq[JsonNode] =
-  ## Run `statusOf` across up to 8 worker threads (docs/01 §4, docs/03 §2).
+  ## Run `statusOf` across up to 16 worker threads (docs/01 §4, docs/03 §2).
   if paths.len == 0 or callCtx.isCancelled or (cancelled != nil and cancelled[]):
     return @[]
   if paths.len == 1:
@@ -126,7 +126,7 @@ proc statusBatch*(paths: seq[string], cancelled: ptr bool = nil,
   )
   initLock(ctx.lock)
 
-  let workers = min(8, paths.len)
+  let workers = min(16, paths.len)
   var threads = newSeq[Thread[ptr StatusPoolCtx]](workers)
   for i in 0 ..< workers:
     createThread(threads[i], statusPoolWorker, addr ctx)

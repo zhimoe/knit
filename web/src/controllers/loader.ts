@@ -1,7 +1,7 @@
 // Repository selection, log/diff/changes data loading, scan, and tab switching.
 
 import { api, isAbortError } from '../api';
-import type { FileEntry, Tab } from '../types';
+import type { DiffFile, FileEntry, Tab } from '../types';
 import { loadDraft, loadUi } from '../draft';
 import { renderLogBanner } from '../views/log';
 import { visibleRepos } from '../views/sidebar';
@@ -35,6 +35,79 @@ import {
   renderViewBar,
   report,
 } from '../render';
+
+// Immutable commit data caches: commit hashes and diffs are content-addressed,
+// so revisiting a commit (or switching repos back and forth) can paint instantly.
+// Cleared whenever history/worktree writes may have changed what we cached.
+const commitFilesCache = new Map<string, FileEntry[]>();
+const commitDiffCache = new Map<string, DiffFile>();
+const commitStatsInFlight = new Set<string>();
+const MAX_COMMIT_DIFF_CACHE = 96;
+
+const filesCacheKey = (repoPath: string, hash: string): string => `${repoPath}\u0000${hash}`;
+const diffCacheKey = (
+  repoPath: string,
+  revKey: string,
+  file: FileEntry,
+  ignoreWhitespace: boolean,
+  contextLines: number,
+): string =>
+  `${repoPath}\u0000${revKey}\u0000${file.path}\u0000${file.oldPath ?? ''}\u0000${ignoreWhitespace ? 1 : 0}\u0000${contextLines}`;
+
+function rememberDiff(key: string, diff: DiffFile): void {
+  commitDiffCache.set(key, diff);
+  if (commitDiffCache.size > MAX_COMMIT_DIFF_CACHE) {
+    const oldest = commitDiffCache.keys().next().value;
+    if (oldest !== undefined) commitDiffCache.delete(oldest);
+  }
+}
+
+function clearCommitCaches(): void {
+  commitFilesCache.clear();
+  commitDiffCache.clear();
+  commitStatsInFlight.clear();
+}
+
+const filesPendingStats = (files: FileEntry[]): boolean =>
+  files.some((file) => file.additions < 0 || file.deletions < 0);
+
+function ensureCommitFileStats(
+  repoPath: string,
+  hash: string,
+  token: number,
+  cacheKey: string,
+  requestKey: string,
+): void {
+  if (commitStatsInFlight.has(requestKey)) return;
+  commitStatsInFlight.add(requestKey);
+  void api
+    .logFileStats(repoPath, hash)
+    .then((full) => {
+      commitStatsInFlight.delete(requestKey);
+      if (
+        token !== repoLoad.token ||
+        state.selectedPath !== repoPath ||
+        currentCommit()?.hash !== hash ||
+        state.filesHash !== hash
+      ) {
+        return;
+      }
+      commitFilesCache.set(cacheKey, full);
+      state.commitFiles = full;
+      if (state.selectedFile) {
+        const matched =
+          full.find(
+            (f) => f.path === state.selectedFile?.path && (f.oldPath ?? '') === (state.selectedFile?.oldPath ?? ''),
+          ) ?? full.find((f) => f.path === state.selectedFile?.path);
+        if (matched) state.selectedFile = matched;
+      }
+      if (state.tab === 'log' && !state.blame) renderDetailsArea();
+      if (state.fullDiff) renderFullDiffOnly();
+    })
+    .catch(() => {
+      commitStatsInFlight.delete(requestKey);
+    });
+}
 
 export async function refreshRebaseState(): Promise<void> {
   const repo = selectedRepo();
@@ -132,12 +205,16 @@ export async function selectRepo(path: string): Promise<void> {
     state.msg = draft?.text ?? '';
   }
   render();
+  // On the Log tab the changes list has no UI dependency on the log/diff
+  // pipeline, so fetch it concurrently instead of adding another round-trip.
+  const changesTask = state.tab === 'log' ? loadChanges() : null;
   await loadLog();
   if (token !== repoLoad.token) return;
   const firstFile = state.commitFiles[0];
   if (firstFile) await openCommitDiff(firstFile);
   if (token !== repoLoad.token) return;
-  await loadChanges();
+  if (changesTask) await changesTask;
+  else await loadChanges();
   if (token !== repoLoad.token) return;
   if (state.tab === 'shelf') await loadShelf();
   if (token !== repoLoad.token) return;
@@ -189,6 +266,7 @@ export async function loadMoreLog(): Promise<void> {
       all: state.branchAll,
       filterPath: state.fileFilter ?? undefined,
       cursor: state.logNextCursor,
+      offset: state.commits.length,
       pickaxe: state.pickaxeQuery.trim() || undefined,
       pickaxeRegex: state.pickaxeRegex || undefined,
     });
@@ -219,18 +297,45 @@ export async function loadCommitFiles(): Promise<void> {
     state.diff = null;
     return;
   }
-  if (state.filesHash === commit.hash && state.commitFiles.length) return;
   const token = repoLoad.token;
+  const cacheKey = filesCacheKey(repo.path, commit.hash);
+  const requestKey = `${cacheKey}\u0000${token}`;
+  if (state.filesHash === commit.hash && state.commitFiles.length) {
+    if (filesPendingStats(state.commitFiles)) {
+      ensureCommitFileStats(repo.path, commit.hash, token, cacheKey, requestKey);
+    }
+    return;
+  }
+  const cached = commitFilesCache.get(cacheKey);
+  if (cached) {
+    state.commitFiles = cached;
+    state.filesHash = commit.hash;
+    state.selectedFile = cached[0] ?? null;
+    state.diff = null;
+    state.blame = null;
+    if (filesPendingStats(cached)) {
+      ensureCommitFileStats(repo.path, commit.hash, token, cacheKey, requestKey);
+    }
+    return;
+  }
   state.busy = '读取文件列表…';
   renderViewBar();
   try {
-    const files = await api.logFiles(repo.path, commit.hash);
+    const files = await api.logFiles(repo.path, commit.hash, true);
     if (token !== repoLoad.token) return;
+    commitFilesCache.set(cacheKey, files);
+    if (commitFilesCache.size > 512) {
+      const oldest = commitFilesCache.keys().next().value;
+      if (oldest !== undefined) commitFilesCache.delete(oldest);
+    }
     state.commitFiles = files;
     state.filesHash = commit.hash;
     state.selectedFile = files[0] ?? null;
     state.diff = null;
     state.blame = null;
+    if (filesPendingStats(files)) {
+      ensureCommitFileStats(repo.path, commit.hash, token, cacheKey, requestKey);
+    }
   } catch (error) {
     report(error);
   } finally {
@@ -253,13 +358,26 @@ export async function openCommitDiff(file: FileEntry): Promise<void> {
   const controller = nextDiffAbort();
   state.selectedFile = file;
   state.blame = null;
-  state.diff = null;
   state.imagePreview = null;
+  const contextLines = state.expanded[diffKey('commit', changeKey(file))] ? 500 : 3;
+  const revKey = compare ? `r:${compare.base.hash}..${compare.head.hash}` : `c:${commit!.hash}`;
+  const cacheKey = diffCacheKey(repo.path, revKey, file, state.ignoreWhitespace, contextLines);
+  const isImage = IMAGE_EXT_RE.test(file.path);
+  const cachedDiff = isImage ? undefined : commitDiffCache.get(cacheKey);
+  if (cachedDiff) {
+    state.diff = cachedDiff;
+    state.busy = null;
+    if (state.tab === 'log') renderDetailsArea();
+    if (state.fullDiff) renderFullDiffOnly();
+    renderViewBar();
+    return;
+  }
+  state.diff = null;
   state.busy = '读取 diff…';
   if (state.tab === 'log') renderDetailsArea();
   if (state.fullDiff) renderFullDiffOnly();
   try {
-    const contextLines = state.expanded[diffKey('commit', changeKey(file))] ? 500 : 3;
+    const oldPath = file.oldPath ?? '';
     const result = compare
       ? await api.diffRange(
           repo.path,
@@ -269,6 +387,7 @@ export async function openCommitDiff(file: FileEntry): Promise<void> {
           state.ignoreWhitespace,
           contextLines,
           controller.signal,
+          oldPath,
         )
       : await api.diffCommit(
           repo.path,
@@ -277,9 +396,11 @@ export async function openCommitDiff(file: FileEntry): Promise<void> {
           state.ignoreWhitespace,
           contextLines,
           controller.signal,
+          oldPath,
         );
     if (token !== repoLoad.token || request !== diffRequest.value) return;
     state.diff = await api.fullDiff(result.diff);
+    if (!isImage) rememberDiff(cacheKey, state.diff);
     if ((state.diff.binary || IMAGE_EXT_RE.test(file.path)) && IMAGE_EXT_RE.test(file.path)) {
       const img = await api
         .diffImage(
@@ -414,6 +535,7 @@ export async function refreshStatus(paths?: string[]): Promise<void> {
 export async function refreshAfterWrite(reloadLog = true): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
+  clearCommitCaches();
   await refreshStatus([repo.path]);
   await loadChanges();
   if (reloadLog) {
@@ -468,10 +590,8 @@ export async function rescan(): Promise<void> {
       excludeGlobs: state.host.excludeGlobs,
       scanDepth: state.host.scanDepth,
     });
+    clearCommitCaches();
     state.repos = mergeScanned(scan.repos);
-    state.busy = '刷新仓库状态…';
-    renderViewBar();
-    await refreshStatus(scan.repos.map((repo) => repo.path));
     if (!state.selectedPath || !state.repos.some((repo) => repo.path === state.selectedPath)) {
       const preferred =
         state.repos.find((repo) => repo.id === state.host?.selectedRepoId) ??
@@ -482,10 +602,8 @@ export async function rescan(): Promise<void> {
     const excludedCount = state.repos.filter((repo) => state.excluded.includes(repo.path)).length;
     const detail = excludedCount > 0 ? `，其中 ${excludedCount} 个已排除` : '';
     toast(`重新扫描完成：共 ${state.repos.length} 个仓库${detail}`, 'success');
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    report(new Error(`重新扫描失败：${message}`));
-  } finally {
+    // Repo statuses paint into the sidebar as they arrive; selecting the repo
+    // and reading LOG/diff must not wait for every repository's git status.
     rescanInFlight = false;
     state.busy = null;
     if (rescanBtn) {
@@ -493,6 +611,18 @@ export async function rescan(): Promise<void> {
       rescanBtn.classList.remove('busy');
     }
     render();
+    void refreshStatus(scan.repos.map((repo) => repo.path));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    report(new Error(`重新扫描失败：${message}`));
+    rescanInFlight = false;
+    state.busy = null;
+    if (rescanBtn) {
+      rescanBtn.disabled = false;
+      rescanBtn.classList.remove('busy');
+    }
+    render();
+    return;
   }
   if (state.selectedPath) {
     if (state.selectedPath !== previous || !state.commits.length) {

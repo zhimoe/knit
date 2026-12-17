@@ -1,4 +1,4 @@
-# Nimi v0.8.0 uses a GC-free SharedQueue for cross-thread IPC & page events,
+# The pinned Nimi uses a GC-free SharedQueue for cross-thread IPC & page events,
 # so Knit runs natively under thread-safe ARC (`--mm:atomicArc --threads:on`).
 --mm:atomicArc
 --threads:on

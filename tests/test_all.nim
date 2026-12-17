@@ -12,6 +12,7 @@ import ./test_gitlib
 import ./test_rebase
 import ./test_v04
 import ./test_host_upgrade
+import ./test_native
 
 suite "status --porcelain=v2 -z":
   test "parses branch header, counts and flags":

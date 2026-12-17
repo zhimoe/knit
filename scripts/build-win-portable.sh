@@ -11,6 +11,8 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
+NIMI_SRC="${NIMI_SRC:-../nimi/src}"
+
 ARCH="${1:-amd64}"
 case "$ARCH" in
   amd64)
@@ -77,7 +79,7 @@ nim c \
   --clang.linkerexe:"$CC_DIR/cc" \
   --nimcache:"$CACHE_DIR" \
   --hints:off \
-  --path:../nimi/src \
+  --path:"$NIMI_SRC" \
   -o:"$OUT_DIR/knit.exe" \
   src/main.nim
 

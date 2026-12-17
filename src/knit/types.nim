@@ -1,7 +1,7 @@
 ## Wire types shared by the host services. Field names are camelCase on the wire
 ## (see docs/06-data-model.md); the TypeScript side mirrors these exactly.
 
-import std/[bitops, json, os, strutils]
+import std/[bitops, json, locks, os, strutils, tables, times]
 
 when defined(windows):
   proc winMultiByteToWideChar(codePage: uint32, dwFlags: uint32,
@@ -187,9 +187,44 @@ proc isPathUnder*(child, parent: string): bool =
   else:
     c.startsWith(p)
 
+proc isValidUtf8*(s: string): bool =
+  ## Fast zero-allocation UTF-8 validator matching `sanitizeUtf8`.
+  var i = 0
+  while i < s.len:
+    let b = ord(s[i])
+    if b < 0x80:
+      inc i
+      continue
+    var need = 0
+    var code = 0
+    var minimum = 0
+    if (b and 0xE0) == 0xC0:
+      need = 1; code = b and 0x1F; minimum = 0x80
+    elif (b and 0xF0) == 0xE0:
+      need = 2; code = b and 0x0F; minimum = 0x800
+    elif (b and 0xF8) == 0xF0:
+      need = 3; code = b and 0x07; minimum = 0x10000
+    else:
+      return false
+    if i + need >= s.len:
+      return false
+    for k in 1 .. need:
+      let c = ord(s[i + k])
+      if (c and 0xC0) != 0x80:
+        return false
+      code = (code shl 6) or (c and 0x3F)
+    if code < minimum or code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF):
+      return false
+    i += need + 1
+  true
+
 proc sanitizeUtf8*(s: string): string =
   ## Git and filesystems may emit raw bytes (legacy encodings on Windows).
   ## JSON must be valid UTF-8, so invalid sequences become U+FFFD (docs/04 §5).
+  ## Valid UTF-8 is returned unchanged without copying (hot path for lines,
+  ## commit messages and paths).
+  if isValidUtf8(s):
+    return s
   result = newStringOfCap(s.len)
   var i = 0
   while i < s.len:
@@ -226,37 +261,6 @@ proc sanitizeUtf8*(s: string): string =
     else:
       result.add "\xEF\xBF\xBD"
       inc i
-
-proc isValidUtf8*(s: string): bool =
-  ## Fast zero-allocation UTF-8 validator matching `sanitizeUtf8`.
-  var i = 0
-  while i < s.len:
-    let b = ord(s[i])
-    if b < 0x80:
-      inc i
-      continue
-    var need = 0
-    var code = 0
-    var minimum = 0
-    if (b and 0xE0) == 0xC0:
-      need = 1; code = b and 0x1F; minimum = 0x80
-    elif (b and 0xF0) == 0xE0:
-      need = 2; code = b and 0x0F; minimum = 0x800
-    elif (b and 0xF8) == 0xF0:
-      need = 3; code = b and 0x07; minimum = 0x10000
-    else:
-      return false
-    if i + need >= s.len:
-      return false
-    for k in 1 .. need:
-      let c = ord(s[i + k])
-      if (c and 0xC0) != 0x80:
-        return false
-      code = (code shl 6) or (c and 0x3F)
-    if code < minimum or code > 0x10FFFF or (code >= 0xD800 and code <= 0xDFFF):
-      return false
-    i += need + 1
-  true
 
 when defined(windows):
   proc transcodeCodePageToUtf8(s: string, codePage: uint32, strict: bool): string =
@@ -371,61 +375,133 @@ proc langOf*(name: string): string =
   discard name
   "—"
 
-proc detectRepoLang*(repoPath: string): string =
-  ## Detect a repository's primary language from top-level project markers
-  ## (pure filesystem checks, zero git subprocess overhead).
+proc detectRepoLangUncached(repoPath: string): string =
   if repoPath.len == 0 or not dirExists(repoPath):
     return "—"
-  if fileExists(repoPath / "Cargo.toml"): return "Rust"
-  if fileExists(repoPath / "go.mod"): return "Go"
-  if fileExists(repoPath / "config.nims") or fileExists(repoPath / "nim.cfg"): return "Nim"
-  if fileExists(repoPath / "tsconfig.json") or fileExists(repoPath / "deno.json") or
-      fileExists(repoPath / "deno.jsonc"): return "TS"
-  if fileExists(repoPath / "pyproject.toml") or fileExists(repoPath / "setup.py") or
-      fileExists(repoPath / "requirements.txt") or fileExists(repoPath / "Pipfile"): return "Python"
-  if fileExists(repoPath / "Package.swift"): return "Swift"
-  if fileExists(repoPath / "pubspec.yaml"): return "Dart"
-  if fileExists(repoPath / "build.zig"): return "Zig"
-  if fileExists(repoPath / "build.gradle.kts"): return "Kotlin"
-  if fileExists(repoPath / "pom.xml") or fileExists(repoPath / "build.gradle"): return "Java"
-  if fileExists(repoPath / "Gemfile"): return "Ruby"
-  if fileExists(repoPath / "composer.json"): return "PHP"
-  if fileExists(repoPath / "CMakeLists.txt") or fileExists(repoPath / "meson.build"): return "C++"
-
-  var hasPackageJson = fileExists(repoPath / "package.json")
+  var hasCargo = false
+  var hasGoMod = false
+  var hasNimConfig = false
+  var hasTsConfig = false
+  var hasPyMarker = false
+  var hasPackageSwift = false
+  var hasPubspec = false
+  var hasZig = false
+  var hasGradleKts = false
+  var hasJavaMarker = false
+  var hasGemfile = false
+  var hasComposer = false
+  var hasCMarker = false
+  var hasNimble = false
+  var hasDotnet = false
+  var hasXcode = false
+  var hasPackageJson = false
   var extFallback = ""
+  # One directory listing instead of ~20 individual stat calls per repository.
   try:
-    for kind, entry in walkDir(repoPath, relative = false, checkDir = false):
+    for kind, entry in walkDir(repoPath, relative = false, checkDir = true):
       let base = entry.lastPathPart.toLowerAscii()
       if kind == pcFile:
-        if base.endsWith(".nimble"): return "Nim"
-        if base.endsWith(".csproj") or base.endsWith(".sln") or base.endsWith(".fsproj"): return "C#"
-        if extFallback.len == 0:
-          if base.endsWith(".ts") or base.endsWith(".tsx"): extFallback = "TS"
-          elif base.endsWith(".nim"): extFallback = "Nim"
-          elif base.endsWith(".go"): extFallback = "Go"
-          elif base.endsWith(".rs"): extFallback = "Rust"
-          elif base.endsWith(".py"): extFallback = "Python"
-          elif base.endsWith(".kt"): extFallback = "Kotlin"
-          elif base.endsWith(".java"): extFallback = "Java"
-          elif base.endsWith(".cpp") or base.endsWith(".cc") or base.endsWith(".hpp"): extFallback = "C++"
-          elif base.endsWith(".c"): extFallback = "C"
-          elif base.endsWith(".js") or base.endsWith(".mjs") or base.endsWith(".jsx"): extFallback = "JS"
-          elif base.endsWith(".sh") or base.endsWith(".ps1"): extFallback = "Shell"
-          elif base.endsWith(".md") or base.endsWith(".mdx"): extFallback = "MD"
+        case base
+        of "cargo.toml": hasCargo = true
+        of "go.mod": hasGoMod = true
+        of "config.nims", "nim.cfg": hasNimConfig = true
+        of "tsconfig.json", "deno.json", "deno.jsonc": hasTsConfig = true
+        of "pyproject.toml", "setup.py", "requirements.txt", "pipfile": hasPyMarker = true
+        of "package.swift": hasPackageSwift = true
+        of "pubspec.yaml": hasPubspec = true
+        of "build.zig": hasZig = true
+        of "build.gradle.kts": hasGradleKts = true
+        of "pom.xml", "build.gradle": hasJavaMarker = true
+        of "gemfile": hasGemfile = true
+        of "composer.json": hasComposer = true
+        of "cmakelists.txt", "meson.build": hasCMarker = true
+        of "package.json": hasPackageJson = true
+        else:
+          if base.endsWith(".nimble"):
+            hasNimble = true
+          elif base.endsWith(".csproj") or base.endsWith(".sln") or base.endsWith(".fsproj"):
+            hasDotnet = true
+          elif extFallback.len == 0:
+            if base.endsWith(".ts") or base.endsWith(".tsx"): extFallback = "TS"
+            elif base.endsWith(".nim"): extFallback = "Nim"
+            elif base.endsWith(".go"): extFallback = "Go"
+            elif base.endsWith(".rs"): extFallback = "Rust"
+            elif base.endsWith(".py"): extFallback = "Python"
+            elif base.endsWith(".kt"): extFallback = "Kotlin"
+            elif base.endsWith(".java"): extFallback = "Java"
+            elif base.endsWith(".cpp") or base.endsWith(".cc") or base.endsWith(".hpp"): extFallback = "C++"
+            elif base.endsWith(".c"): extFallback = "C"
+            elif base.endsWith(".js") or base.endsWith(".mjs") or base.endsWith(".jsx"): extFallback = "JS"
+            elif base.endsWith(".sh") or base.endsWith(".ps1"): extFallback = "Shell"
+            elif base.endsWith(".md") or base.endsWith(".mdx"): extFallback = "MD"
       elif kind == pcDir:
         if base.endsWith(".xcodeproj") or base.endsWith(".xcworkspace"):
-          return "Swift"
+          hasXcode = true
   except OSError:
     discard
-
+  if hasCargo: return "Rust"
+  if hasGoMod: return "Go"
+  if hasNimConfig: return "Nim"
+  if hasTsConfig: return "TS"
+  if hasPyMarker: return "Python"
+  if hasPackageSwift: return "Swift"
+  if hasPubspec: return "Dart"
+  if hasZig: return "Zig"
+  if hasGradleKts: return "Kotlin"
+  if hasJavaMarker: return "Java"
+  if hasGemfile: return "Ruby"
+  if hasComposer: return "PHP"
+  if hasCMarker: return "C++"
+  if hasNimble: return "Nim"
+  if hasDotnet: return "C#"
+  if hasXcode: return "Swift"
   if hasPackageJson:
-    if fileExists(repoPath / "src" / "tsconfig.json") or fileExists(repoPath / "web" / "tsconfig.json"):
+    if fileExists(repoPath / "src" / "tsconfig.json") or
+        fileExists(repoPath / "web" / "tsconfig.json"):
       return "TS"
     return "JS"
   if extFallback.len > 0:
     return extFallback
   "—"
+
+type LangCacheEntry = object
+  mtimeNs: int64
+  lang: string
+
+var
+  langCacheLock: Lock
+  langCache: Table[string, LangCacheEntry]
+initLock(langCacheLock)
+
+proc dirMtimeNs(path: string): int64 =
+  try:
+    let t = getLastModificationTime(path)
+    t.toUnix * 1_000_000_000'i64 + t.nanosecond.int64
+  except CatchableError:
+    0
+
+proc detectRepoLang*(repoPath: string): string =
+  ## Detect a repository's primary language from top-level project markers.
+  ## Cached per path + directory mtime so repeated status refreshes do not
+  ## re-walk every repository; marker changes bump the directory mtime.
+  if repoPath.len == 0 or not dirExists(repoPath):
+    return "—"
+  let key = pathKey(repoPath)
+  let mtime = dirMtimeNs(repoPath)
+  if mtime != 0:
+    acquire(langCacheLock)
+    if langCache.hasKey(key) and langCache[key].mtimeNs == mtime:
+      let cached = langCache[key].lang
+      release(langCacheLock)
+      return cached
+    release(langCacheLock)
+  result = detectRepoLangUncached(repoPath)
+  if mtime != 0:
+    acquire(langCacheLock)
+    if langCache.len > 4096:
+      langCache.clear()
+    langCache[key] = LangCacheEntry(mtimeNs: mtime, lang: result)
+    release(langCacheLock)
 
 proc detectWorktreeMeta*(repoPath: string): tuple[worktreeOf, handId: string] =
   ## Inspect a linked worktree's `.git` file to find its main repository path

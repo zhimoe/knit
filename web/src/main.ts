@@ -44,6 +44,20 @@ async function boot(): Promise<void> {
       return;
     }
 
+    // Start scanning immediately and overlap it with the cached-index read.
+    // Attach a handler right away so an early rejection is not reported as an
+    // unhandled rejection before the later await.
+    const scanPromise = api
+      .scan({
+        root: state.host.root,
+        extraRoots,
+        excludeGlobs: state.host.excludeGlobs,
+        scanDepth: state.host.scanDepth,
+      })
+      .then(
+        (scan) => ({ ok: true as const, scan }),
+        (error) => ({ ok: false as const, error }),
+      );
     let cached: Repo[] = [];
     try {
       cached = await api.cached(state.host.root);
@@ -60,12 +74,9 @@ async function boot(): Promise<void> {
     if (cached.length && !state.host.smoke) await signalReady();
     if (state.selectedPath) void selectRepo(state.selectedPath);
 
-    const scan = await api.scan({
-      root: state.host.root,
-      extraRoots,
-      excludeGlobs: state.host.excludeGlobs,
-      scanDepth: state.host.scanDepth,
-    });
+    const scanResult = await scanPromise;
+    if (!scanResult.ok) throw scanResult.error;
+    const scan = scanResult.scan;
     state.repos = mergeScanned(scan.repos);
     state.lastRefresh = Date.now();
     const stillValid = state.repos.some((repo) => repo.path === state.selectedPath);

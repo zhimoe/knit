@@ -10,11 +10,14 @@
 
 ## 3. 读取
 
-1. [index.nim](../src/knit/index.nim) 扫描目录，跳过隐藏目录和排除项，找到仓库后停止普通递归。额外发现 `.knit/hands` 下的工作树。
-2. [read_cli.nim](../src/knit/git/read_cli.nim) 分派查询。CLI 状态解析 porcelain v2 的 NUL 分隔记录，重命名需消费原路径。加速实现见 [gitlib](../src/knit/gitlib/)。
-3. 历史查询包含分页、引用、路径与内容筛选。领先和落后数依赖本地上游引用，远端发生变化后需要 Fetch。
-4. [diff.nim](../src/knit/diff.nim) 解析文件、块与行，生成高亮区间。大结果的传输见[架构 §3.2](03-architecture.md#32-大-diff)。
-5. Blame 按行段请求，单次最多 2,000 行。相关入口见 [log_diff_svc.nim](../src/knit/services/log_diff_svc.nim)。
+1. [index.nim](../src/knit/index.nim) 扫描目录，跳过隐藏目录和排除项，找到仓库后停止普通递归。额外发现 `.knit/hands` 下的工作树。扫描阶段不再进入仓库读取文件，语言标签由随后并发执行的状态刷新填充（按路径/目录 mtime 缓存）。
+2. [read_cli.nim](../src/knit/git/read_cli.nim) 分派查询。CLI 状态解析 porcelain v2 的 NUL 分隔记录，重命名需消费原路径，仅在存在已暂存或已跟踪未暂存改动时再请求 numstat。
+3. [gitnative](../src/knit/gitnative.nim) 是纯 Nim 的进程内读取层，不依赖 libgit2：读取 loose 对象与 pack v2 索引（含 OFS/REF delta）、packed/loose 引用与符号引用、提交、树和 blob；提供提交图分页 log、提交文件列表（精确重命名配对、行统计）、单文件 commit/range diff（Myers 行级 diff，含 CRLF/noEOL 标记）以及图片原始 blob 读取。pack 通过内存映射按需读取，POSIX 优先使用系统 zlib 动态库并在不可用时回退内置 DEFLATE 解码器。遇到 pack v1、alternates、子模块、相似度重命名、路径跟随、pickaxe 或超出 diff 预算等情况返回 `ok = false`，调用方透明回退到 Git CLI 或 libgit2。
+   - 提交文件列表支持轻量模式：只做树差异返回路径/状态，行统计通过 `Log.fileStats` 异步补齐，大提交无需等待所有 blob 统计即可显示并打开首个 diff。
+   - 服务层对成功响应做有界缓存：`Log.list` 以 HEAD 与全部引用的内容指纹校验，`Log.files` / `Log.fileStats` / `Diff.commit` / `Diff.range` 仅在完整提交哈希下按不可变对象缓存；带过期 blob token 的大 diff 不缓存。
+4. 历史查询包含分页、引用、路径与内容筛选。领先和落后数依赖本地上游引用，远端发生变化后需要 Fetch。原生分页使用提交堆按提交时间倒序遍历，游标跳过已加载提交；前端“加载更多”同时传递 offset，CLI 回退路径用 `--skip` 避免重新读取全部历史。
+5. [diff.nim](../src/knit/diff.nim) 解析文件、块与行，生成高亮区间。大结果的传输见[架构 §3.2](03-architecture.md#32-大-diff)。
+6. Blame 按行段请求，单次最多 2,000 行。相关入口见 [log_diff_svc.nim](../src/knit/services/log_diff_svc.nim)。
 
 ## 4. 写入
 

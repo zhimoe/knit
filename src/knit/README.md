@@ -13,10 +13,11 @@ UI-thread window and `Shell.*` methods stay exclusively in `../main.nim`; every 
    - `logger.nim`: Rolling log writer with repo-path hashing (`path#<repoId>`) and token redaction.
 
 2. **Git Read / Write Layer**
+   - `gitnative.nim` + `gitnative/{inflate,zlibc,store,diffengine,ops}.nim`: Dependency-free in-process Git reader (loose + pack v2 objects, refs, commit graph log, trees/blobs, Myers line diff, image blobs). Pack indexes/objects/commit metadata use bounded process caches; POSIX optionally uses system libz via runtime loading with a pure-Nim DEFLATE fallback. Unsupported cases return `ok = false` so callers fall back to libgit2/CLI.
    - `gitlib.nim` + `gitlib/{ffi,read,diff_blame}.nim`: In-process `libgit2` read bindings (`status`, `statusEntries`, `refs`, `log`, `commitFiles`, `diff`, `blame`, `worktrees`). **All `importc` declarations live exclusively in `gitlib/ffi.nim`**; handles are opened and freed via `defer` inside a single call.
    - `gitops.nim` + `git/{runner,read_cli,write_cli,branch_remote,rebase}.nim`:
      - `git/runner.nim`: Child-process `git` execution, timeout + tree kill, `index.lock` backoff, and 500-entry shared console ring.
-     - `git/read_cli.nim`: Read dispatch (`libgit2` when linked, CLI fallback) + porcelain v2 / numstat / blame / reflog parsers.
+     - `git/read_cli.nim`: Read dispatch (native reader first, then `libgit2` when linked, CLI fallback) + porcelain v2 / numstat / blame / reflog parsers.
      - `git/write_cli.nim`: Stage, hunk/line patch, discard/reset with [snapshot limitations](../../docs/04-git-layer.md), commit, cherry-pick, revert, stash/patch, `.gitignore`, binary conflict side.
      - `git/branch_remote.nim`: Fetch, pull, push, branch, merge, tag, remote, worktree, clone/init.
      - `git/rebase.nim`: Interactive `git rebase -i` plan, state inspection, and sequence/message editor script runner.

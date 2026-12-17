@@ -3,6 +3,7 @@
 import std/[algorithm, os, strutils, tables]
 
 import ../types
+import ../gitnative
 import ./runner
 when defined(knitLibgit2):
   import ../gitlib
@@ -84,11 +85,39 @@ proc lastCommitAtOf*(repoPath: string): int64 =
   if not fileExists(logPath):
     return 0
   try:
-    let text = readFile(logPath)
+    # Read only the tail: logs/HEAD can grow to megabytes in active repos.
+    let f = open(logPath, fmRead)
+    defer: f.close()
+    let size = f.getFileSize()
+    const TailBytes = 16384
+    let start = max(0'i64, size - TailBytes)
+    f.setFilePos(start)
+    var text = newString(int(size - start))
+    if text.len > 0:
+      let got = f.readBuffer(addr text[0], text.len)
+      text.setLen(got)
     var last = ""
-    for line in text.splitLines():
-      if line.len > 0:
-        last = line
+    var foundBoundary = false
+    var endPos = text.len
+    var lineStart = endPos
+    while lineStart > 0:
+      if text[lineStart - 1] == '\n':
+        if endPos > lineStart:
+          last = text[lineStart ..< endPos]
+          foundBoundary = true
+          break
+        endPos = lineStart - 1
+      dec lineStart
+    if not foundBoundary:
+      if start > 0:
+        # A single reflog line longer than the tail window: read the whole file
+        # rather than parsing a truncated line.
+        let whole = readFile(logPath)
+        for line in whole.splitLines():
+          if line.len > 0:
+            last = line
+      elif endPos > 0:
+        last = text[0 ..< endPos]
     # <old> <new> author <name> <email> <ts> <tz>\t<message>
     let tab = last.rfind('\t')
     let head = if tab >= 0: last[0 ..< tab] else: last
@@ -167,27 +196,47 @@ proc refMap*(repoPath: string): seq[tuple[hash, name: string]] =
     if parts.len == 2:
       result.add (parts[0], parts[1])
 
+proc cleanRefName(name: string): string =
+  if name.startsWith("refs/heads/"):
+    name["refs/heads/".len .. ^1]
+  elif name.startsWith("refs/remotes/"):
+    name["refs/remotes/".len .. ^1]
+  elif name.startsWith("refs/tags/"):
+    "tag: " & name["refs/tags/".len .. ^1]
+  else:
+    name
+
 proc attachRefs*(commits: var seq[Commit], refs: seq[tuple[hash, name: string]]) =
+  var exact = initTable[string, seq[string]]()
+  var prefixes: seq[tuple[hash, name: string]] = @[]
   for entry in refs:
+    if entry.hash.len == 40:
+      exact.mgetOrPut(entry.hash, @[]).add cleanRefName(entry.name)
+    else:
+      prefixes.add (entry.hash, cleanRefName(entry.name))
+  if exact.len > 0:
     for commit in commits.mitems:
-      if commit.hash == entry.hash or commit.hash.startsWith(entry.hash):
-        var name = entry.name
-        if name.startsWith("refs/heads/"):
-          name = name["refs/heads/".len .. ^1]
-        elif name.startsWith("refs/remotes/"):
-          name = name["refs/remotes/".len .. ^1]
-        elif name.startsWith("refs/tags/"):
-          name = "tag: " & name["refs/tags/".len .. ^1]
-        commit.refs.add name
-        break
+      if exact.hasKey(commit.hash):
+        commit.refs.add exact[commit.hash]
+  if prefixes.len > 0:
+    for entry in prefixes:
+      for commit in commits.mitems:
+        if commit.hash == entry.hash or commit.hash.startsWith(entry.hash):
+          commit.refs.add entry.name
+          break
 
 proc logOfCli*(repoPath: string, limit: int, branch = "", allBranches = false,
                path = "", cursor = "", pickaxe = "",
-               pickaxeRegex = false): seq[Commit] =
+               pickaxeRegex = false, offset = -1): seq[Commit] =
   var args = @["-c", "i18n.logOutputEncoding=UTF-8",
                "log", "-z", "--no-color",
                "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b"]
-  if cursor.len == 0:
+  if offset >= 0:
+    if offset > 0:
+      args.add "--skip=" & $offset
+    args.add "-n"
+    args.add $limit
+  elif cursor.len == 0:
     args.add "-n"
     args.add $limit
   if path.len > 0:
@@ -210,7 +259,9 @@ proc logOfCli*(repoPath: string, limit: int, branch = "", allBranches = false,
   if res.code != 0:
     return @[]
   var allCommits = parseLog(res.output)
-  if cursor.len > 0:
+  if offset >= 0:
+    result = allCommits[0 ..< min(allCommits.len, max(1, limit))]
+  elif cursor.len > 0:
     var startIdx = -1
     for i, c in allCommits:
       if c.hash == cursor or c.hash.startsWith(cursor):
@@ -256,14 +307,19 @@ proc logOfCli*(repoPath: string, limit: int, branch = "", allBranches = false,
 
 proc logPage*(repoPath: string, limit: int, branch = "", allBranches = false,
               path = "", cursor = "", pickaxe = "",
-              pickaxeRegex = false): tuple[commits: seq[Commit],
+              pickaxeRegex = false, offset = -1): tuple[commits: seq[Commit],
               hasMore: bool, nextCursor: string] =
-  ## Paginated log: libgit2 in-process for normal/branch/all logs, CLI for --follow or pickaxe.
+  ## Paginated log: in-process native reader (or libgit2) for normal/branch/all
+  ## logs; Git CLI fallback for --follow, pickaxe, or unsupported repositories.
+  if path.len == 0 and pickaxe.len == 0:
+    let native = logPageNative(repoPath, limit, branch, allBranches, cursor)
+    if native.ok:
+      return (native.commits, native.hasMore, native.nextCursor)
   when defined(knitLibgit2):
     if path.len == 0 and pickaxe.len == 0:
       return logOfLib(repoPath, limit, branch, allBranches, cursor)
   let fetched = logOfCli(repoPath, limit + 1, branch, allBranches, path, cursor,
-                         pickaxe, pickaxeRegex)
+                         pickaxe, pickaxeRegex, offset)
   if fetched.len > limit:
     result.commits = fetched[0 ..< limit]
     result.hasMore = true
@@ -274,8 +330,9 @@ proc logPage*(repoPath: string, limit: int, branch = "", allBranches = false,
 
 proc logOf*(repoPath: string, limit: int, branch = "", allBranches = false,
             path = "", cursor = "", pickaxe = "",
-            pickaxeRegex = false): seq[Commit] =
-  logPage(repoPath, limit, branch, allBranches, path, cursor, pickaxe, pickaxeRegex).commits
+            pickaxeRegex = false, offset = -1): seq[Commit] =
+  logPage(repoPath, limit, branch, allBranches, path, cursor, pickaxe,
+          pickaxeRegex, offset).commits
 
 # --- file lists -----------------------------------------------------------
 
@@ -402,20 +459,37 @@ proc statusEntriesCli*(repoPath: string): seq[FileEntry] =
                               "--untracked-files=all"])
   if res.code != 0:
     return @[]
-  let stagedStats = block:
-    let s = runGit(repoPath, ["diff", "--cached", "--numstat", "-z", "-M"])
-    s.output.parseNumStat()
-  let unstagedStats = block:
-    let s = runGit(repoPath, ["diff", "--numstat", "-z", "-M"])
-    s.output.parseNumStat()
+  let records = res.output.split('\0')
+  # First determine which stats queries are actually needed. Clean repos and
+  # untracked-only worktrees then avoid spawning one or two extra `git diff`s.
+  var needStaged = false
+  var needUnstaged = false
+  var scanIdx = 0
+  while scanIdx < records.len:
+    let rec = records[scanIdx]
+    inc scanIdx
+    if rec.len < 4:
+      continue
+    if rec[0] == '1' or rec[0] == '2':
+      let x = rec[2]
+      let y = rec[3]
+      if x != '.' and x != ' ':
+        needStaged = true
+      if y != '.' and y != ' ':
+        needUnstaged = true
+      if rec[0] == '2':
+        inc scanIdx
   var stagedMap: Table[string, NumStat]
   var unstagedMap: Table[string, NumStat]
-  for (path, _, stat) in stagedStats:
-    stagedMap[path] = stat
-  for (path, _, stat) in unstagedStats:
-    unstagedMap[path] = stat
+  if needStaged:
+    let s = runGit(repoPath, ["diff", "--cached", "--numstat", "-z", "-M"])
+    for (path, _, stat) in parseNumStat(s.output):
+      stagedMap[path] = stat
+  if needUnstaged:
+    let s = runGit(repoPath, ["diff", "--numstat", "-z", "-M"])
+    for (path, _, stat) in parseNumStat(s.output):
+      unstagedMap[path] = stat
 
-  let records = res.output.split('\0')
   var i = 0
   while i < records.len:
     let rec = records[i]
@@ -435,15 +509,13 @@ proc statusEntriesCli*(repoPath: string): seq[FileEntry] =
       continue
     if rec[0] == 'u':
       # "u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>"
-      # maxsplit keeps spaces inside the path intact.
+      # Porcelain v2 only emits `u` records for unmerged (unresolved) paths.
       let fields = rec.split(' ', maxsplit = 10)
       if fields.len >= 11:
         let path = fields[10]
-        var entry = FileEntry(path: path, status: "U", group: "unstaged",
-                              conflict: true)
-        if unresolvedConflict(repoPath, path):
-          result.add entry
-        continue
+        result.add FileEntry(path: path, status: "U", group: "unstaged",
+                             conflict: true)
+      continue
     if rec[0] in {'1', '2'}:
       let fields = rec.split(' ', maxsplit = (if rec[0] == '2': 9 else: 8))
       if fields.len < (if rec[0] == '2': 10 else: 9):
@@ -488,6 +560,9 @@ proc statusEntries*(repoPath: string): seq[FileEntry] =
     statusEntriesCli(repoPath)
 
 proc parentsOf*(repoPath, hash: string): seq[string] =
+  let native = parentsOfNative(repoPath, hash)
+  if native.ok:
+    return native.parents
   let res = runGit(repoPath, ["rev-list", "--parents", "-n", "1", hash])
   if res.code != 0:
     return @[]
@@ -556,12 +631,18 @@ proc commitFilesCli*(repoPath, hash: string): seq[FileEntry] =
     result.add entry
 
 proc commitFiles*(repoPath, hash: string): seq[FileEntry] =
+  let native = commitFilesNative(repoPath, hash)
+  if native.ok:
+    return native.files
   when defined(knitLibgit2):
     commitFilesLib(repoPath, hash)
   else:
     commitFilesCli(repoPath, hash)
 
 proc refsOf*(repoPath: string): seq[tuple[name, typ, target: string]] =
+  let native = refsOfNativeRepo(repoPath)
+  if native.ok:
+    return native.refs
   when defined(knitLibgit2):
     refsOfLib(repoPath)
   else:

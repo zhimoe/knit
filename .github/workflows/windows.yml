@@ -20,11 +20,11 @@ jobs:
         with:
           path: knit
 
-      - name: Checkout nimi v0.8.0
+      - name: Checkout nimi 057ecb8
         uses: actions/checkout@v4
         with:
           repository: zhimoe/nimi
-          ref: v0.8.0
+          ref: 057ecb84fac169be7448a44b6727de622a85a309
           path: nimi
 
       - name: Setup Bun

@@ -90,6 +90,9 @@ export const Log = {
   files(args: string): Promise<string> {
     return call("Log.files", args) as Promise<string>;
   },
+  fileStats(args: string): Promise<string> {
+    return call("Log.fileStats", args) as Promise<string>;
+  },
   refs(args: string): Promise<string> {
     return call("Log.refs", args) as Promise<string>;
   },

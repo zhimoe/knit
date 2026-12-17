@@ -50,11 +50,13 @@ cat "$out/paint"
 
 ### macOS 发布版
 
-当前 CI 固定使用 nimi v0.8.0（`8067f5d`）。要隔离同级开发目录的修改，首次运行时将发布标签克隆到独立目录。已有该目录时跳过克隆。
+当前依赖固定使用 nimi 提交 `057ecb8`（`057ecb84fac169be7448a44b6727de622a85a309`）。要隔离同级开发目录的修改，首次运行时将该提交拉取到独立目录；已有该目录时跳过。
 
 ```sh
-git clone --depth 1 --branch v0.8.0 https://github.com/zhimoe/nimi.git .nimi/deps/nimi-v0.8.0
-export NIMI_SRC="$PWD/.nimi/deps/nimi-v0.8.0/src"
+git init -q .nimi/deps/nimi-057ecb8
+git -C .nimi/deps/nimi-057ecb8 fetch --depth 1 https://github.com/zhimoe/nimi.git 057ecb84fac169be7448a44b6727de622a85a309
+git -C .nimi/deps/nimi-057ecb8 checkout -q FETCH_HEAD
+export NIMI_SRC="$PWD/.nimi/deps/nimi-057ecb8/src"
 ./scripts/check.sh
 ./scripts/build-macos-app.sh
 ```

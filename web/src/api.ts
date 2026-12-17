@@ -194,12 +194,16 @@ export const api = {
       all?: boolean;
       filterPath?: string;
       cursor?: string;
+      offset?: number;
       pickaxe?: string;
       pickaxeRegex?: boolean;
     } = {},
   ) => call<LogResult>('Log.list', { path, limit, ...opts }),
 
-  logFiles: (path: string, hash: string) => call<FileEntry[]>('Log.files', { path, hash }),
+  logFiles: (path: string, hash: string, light = false) =>
+    call<FileEntry[]>('Log.files', light ? { path, hash, light: true } : { path, hash }),
+
+  logFileStats: (path: string, hash: string) => call<FileEntry[]>('Log.fileStats', { path, hash }),
 
   logRefs: (path: string) => call<{ refs: GitRef[] }>('Log.refs', { path }),
 
@@ -215,7 +219,13 @@ export const api = {
     ignoreWhitespace = false,
     contextLines = 3,
     signal?: AbortSignal,
-  ) => call<DiffResult>('Diff.commit', { path, hash, file, ignoreWhitespace, contextLines }, signal),
+    oldPath = '',
+  ) =>
+    call<DiffResult>(
+      'Diff.commit',
+      { path, hash, file, ignoreWhitespace, contextLines, ...(oldPath ? { oldPath } : {}) },
+      signal,
+    ),
 
   diffRange: (
     path: string,
@@ -225,7 +235,13 @@ export const api = {
     ignoreWhitespace = false,
     contextLines = 3,
     signal?: AbortSignal,
-  ) => call<DiffResult>('Diff.range', { path, base, head, file, ignoreWhitespace, contextLines }, signal),
+    oldPath = '',
+  ) =>
+    call<DiffResult>(
+      'Diff.range',
+      { path, base, head, file, ignoreWhitespace, contextLines, ...(oldPath ? { oldPath } : {}) },
+      signal,
+    ),
 
   diffImage: (
     path: string,

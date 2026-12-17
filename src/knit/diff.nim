@@ -7,6 +7,7 @@
 import std/[base64, json, os, osproc, streams, strutils]
 
 import ./[env, gitops, types]
+import ./gitnative
 when defined(knitLibgit2):
   import ./gitlib
 
@@ -384,7 +385,13 @@ proc diffOfCommitCli*(repoPath, hash, path: string, ignoreWhitespace = false,
     result = files[0]
 
 proc diffOfCommit*(repoPath, hash, path: string, ignoreWhitespace = false,
-                   contextLines = 3): DiffFile =
+                   contextLines = 3, oldPathHint = ""): DiffFile =
+  let native = diffOfCommitNative(repoPath, hash, path, ignoreWhitespace,
+                                  contextLines, oldPathHint)
+  if native.ok:
+    result = native.diff
+    computeWordHighlights(result.hunks)
+    return
   when defined(knitLibgit2):
     result = diffOfCommitLib(repoPath, hash, path, ignoreWhitespace, contextLines)
     computeWordHighlights(result.hunks)
@@ -434,8 +441,15 @@ proc diffOfWorkdir*(repoPath, path: string, staged: bool, untracked: bool,
 
 
 proc diffOfRange*(repoPath, baseRev, headRev, path: string,
-                  ignoreWhitespace = false, contextLines = 3): DiffFile =
+                  ignoreWhitespace = false, contextLines = 3,
+                  oldPathHint = ""): DiffFile =
   ## Diff one file between two arbitrary revisions (`baseRev` -> `headRev`).
+  let native = diffOfRangeNative(repoPath, baseRev, headRev, path,
+                                 ignoreWhitespace, contextLines, oldPathHint)
+  if native.ok:
+    result = native.diff
+    computeWordHighlights(result.hunks)
+    return
   var args = @["diff"]
   args.add diffArgs(ignoreWhitespace, contextLines)
   args.add baseRev
@@ -467,7 +481,19 @@ proc imageMime*(path: string): string =
 const MaxImagePreviewBytes = 150 * 1024  # Keeps combined base64 safely <= 240 KB IPC cap
 
 proc rawGitBlob(repoPath, spec: string): tuple[ok: bool, data: string, tooLarge: bool] =
-  ## Read exact raw bytes from `git cat-file -p <spec>` without UTF-8 sanitising.
+  ## Read exact raw bytes from `<rev>:<path>` without UTF-8 sanitising.
+  ## Commit/tree-backed specs stay in-process; index specs (`:path`) use CLI.
+  let colon = spec.find(':')
+  if colon > 0:
+    let rev = spec[0 ..< colon]
+    let path = spec[colon + 1 .. ^1]
+    let native = blobAtRevNative(repoPath, rev, path, MaxImagePreviewBytes)
+    if native.ok:
+      if native.tooLarge:
+        return (true, "", true)
+      if not native.found:
+        return (false, "", false)
+      return (true, native.data, false)
   const procOpts = when defined(windows): {poUsePath, poDaemon} else: {poUsePath}
   var p: Process
   try:

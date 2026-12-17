@@ -75,14 +75,19 @@ function renderCommitTreeRows(
   for (const file of files) {
     const active = file.path === selectedPath;
     const st = statusClass(file);
+    const pendingStats = file.additions < 0 || file.deletions < 0;
     html += `
       <div class="file-row ${active ? 'active' : ''}" data-file-index="${file.index}" role="button" tabindex="0"
         style="padding-left:${depth * 12 + 6}px" title="${esc(file.path)} · 双击全页查看 diff">
         <span class="fstat ${st}">${st}</span>
         <span class="file-path"><span class="fname">${esc(file.name)}</span></span>
         <span class="file-mini-stats">
-          <span class="plus">+${Math.max(0, file.additions)}</span>
-          ${file.deletions > 0 ? `<span class="minus">−${file.deletions}</span>` : ''}
+          ${
+            pendingStats
+              ? `<span class="stat-pending">…</span>`
+              : `<span class="plus">+${Math.max(0, file.additions)}</span>
+          ${file.deletions > 0 ? `<span class="minus">−${file.deletions}</span>` : ''}`
+          }
         </span>
         <button class="file-history" type="button" data-act="hist" data-file="${file.index}" title="查看此文件的提交历史">
           ${icon('history')}

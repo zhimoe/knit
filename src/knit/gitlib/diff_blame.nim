@@ -70,6 +70,15 @@ when defined(knitLibgit2):
         h.rows.add row
       result.hunks.add h
 
+  proc treeHasPath(tree: GitTree, path: string): bool =
+    if tree == nil or path.len == 0:
+      return false
+    var entry: GitTreeEntry = nil
+    if git_tree_entry_bypath(addr entry, tree, path.cstring) != 0 or entry == nil:
+      return false
+    defer: git_tree_entry_free(entry)
+    true
+
   proc diffOfCommitLib*(repoPath, hash, filePath: string,
                         ignoreWhitespace = false,
                         contextLines = 3): DiffFile =
@@ -112,17 +121,29 @@ when defined(knitLibgit2):
     if ignoreWhitespace:
       opts.flags = opts.flags or GIT_DIFF_IGNORE_WHITESPACE
 
-    # Do full tree-to-tree first only if we need rename detection, otherwise pathspec filter.
-    # Tree diffs in-process are sub-millisecond so running find_similar accurately catches renames.
+    # When the path exists on both sides a rename cannot apply to it, so a
+    # literal pathspec diff avoids walking the entire tree and running rename
+    # similarity scoring over every changed file in the commit. Paths missing
+    # on either side (adds/deletes/renames) keep the full-tree path.
+    let bothExist = filePath.len > 0 and treeHasPath(oldTree, filePath) and
+                    treeHasPath(newTree, filePath)
+    var pathCstr = filePath.cstring
+    var pathArr = [pathCstr]
+    if bothExist:
+      opts.pathspec.strings = cast[ptr UncheckedArray[cstring]](addr pathArr[0])
+      opts.pathspec.count = 1
+      opts.flags = opts.flags or GIT_DIFF_DISABLE_PATHSPEC_MATCH
+
     var diff: GitDiff = nil
     if git_diff_tree_to_tree(addr diff, repo, oldTree, newTree, addr opts) != 0 or diff == nil:
       return
     defer: git_diff_free(diff)
 
-    var findOpts: GitDiffFindOptions
-    discard git_diff_find_options_init(addr findOpts, GIT_DIFF_FIND_OPTIONS_VERSION)
-    findOpts.flags = GIT_DIFF_FIND_RENAMES
-    discard git_diff_find_similar(diff, addr findOpts)
+    if not bothExist:
+      var findOpts: GitDiffFindOptions
+      discard git_diff_find_options_init(addr findOpts, GIT_DIFF_FIND_OPTIONS_VERSION)
+      findOpts.flags = GIT_DIFF_FIND_RENAMES
+      discard git_diff_find_similar(diff, addr findOpts)
 
     let n = git_diff_num_deltas(diff)
     for i in 0'u ..< n:
@@ -137,6 +158,8 @@ when defined(knitLibgit2):
           defer: git_patch_free(patch)
           return patchToDiffFile(patch, filePath)
         break
+    if bothExist:
+      return result
 
   proc diffOfUntrackedLib(repoPath, filePath: string): DiffFile =
     const MaxUntrackedDiffBytes = 2 * 1024 * 1024

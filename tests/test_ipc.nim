@@ -102,6 +102,30 @@ suite "IPC: read path":
       "excludeGlobs": @["node_modules"], "scanDepth": 2})
     check data("Repo.cached", %*{"root": repo.parentDir}).len >= 1
 
+  test "light commit files, deferred stats and response cache invalidation":
+    setup()
+    let repo = makeRepo("ipc-light-stats")
+    discard writeAndCommit(repo, "a.txt", "1\n2\n", "c1")
+    let hash = writeAndCommit(repo, "a.txt", "1\n2\n3\n", "c2")
+    let light = data("Log.files", %*{"path": repo, "hash": hash, "light": true})
+    check light.len == 1
+    check light[0]{"path"}.getStr("") == "a.txt"
+    check light[0]{"additions"}.getInt(0) == -1
+    let stats = data("Log.fileStats", %*{"path": repo, "hash": hash})
+    check stats.len == 1
+    check stats[0]{"additions"}.getInt() == 1
+    check stats[0]{"deletions"}.getInt() == 0
+    let log1 = data("Log.list", %*{"path": repo, "limit": 10})
+    check log1{"commits"}[0]{"hash"}.getStr("") == hash
+    # Cached response is returned for the same refs state.
+    let log1b = data("Log.list", %*{"path": repo, "limit": 10})
+    check log1b{"commits"}[0]{"hash"}.getStr("") == hash
+    # A new commit changes HEAD/ref fingerprint and invalidates the cache.
+    let hash2 = writeAndCommit(repo, "a.txt", "1\n2\n3\n4\n", "c3")
+    let log2 = data("Log.list", %*{"path": repo, "limit": 10})
+    check log2{"commits"}[0]{"hash"}.getStr("") == hash2
+    check log2{"commits"}.len == 3
+
   test "scan includes a manually added repo root":
     setup()
     let repo = makeRepo("ipc-extra-root")

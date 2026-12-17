@@ -25,7 +25,7 @@ proc isRepoDir*(dir: string): bool =
 proc repoEntry*(path: string): Repo =
   ## Minimal entry before `Repo.status` fills branch/dirty fields.
   Repo(id: repoId(path), name: path.lastPathPart, path: normalizePath(path),
-       ahead: -1, behind: -1, lang: detectRepoLang(path))
+       ahead: -1, behind: -1, lang: "—")
 
 proc skippedName(name: string, globs: seq[string]): bool =
   if name.len == 0:
@@ -93,7 +93,7 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
             path: normalizePath(sub),
             ahead: -1,
             behind: -1,
-            lang: detectRepoLang(sub))
+            lang: "—")
         else:
           keptSubdirs.add sub
           if depth > 1:
@@ -126,7 +126,7 @@ proc scanInto(dir: string, depth: int, globs: seq[string],
         path: normalizePath(child),
         ahead: -1,
         behind: -1,
-        lang: detectRepoLang(child))
+        lang: "—")
       res.repos.add repo
       # Found a repo: do not descend (nested repos stay invisible on purpose).
       continue
@@ -196,7 +196,7 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
               path: normChild,
               ahead: -1,
               behind: -1,
-              lang: detectRepoLang(child),
+              lang: "—",
               worktreeOf: parentPath,
               handId: wtMeta.handId)
     except OSError:
@@ -228,6 +228,17 @@ proc scanWorkspace*(root: string, extraRoots: seq[string],
   result.reusedDirs = main.reusedDirs
   result.dirMtimes = main.dirMtimes
   result.dirSubdirs = main.dirSubdirs
+  if prev.repos.len > 0:
+    var prevLangs = initTable[string, string]()
+    for r in prev.repos:
+      if r.lang.len > 0 and r.lang != "—":
+        prevLangs[pathKey(r.path)] = r.lang
+    if prevLangs.len > 0:
+      for repo in main.repos.mitems:
+        if repo.lang == "—":
+          let pk = pathKey(repo.path)
+          if prevLangs.hasKey(pk):
+            repo.lang = prevLangs[pk]
   for repo in main.repos:
     seen[pathKey(repo.path)] = true
     result.repos.add repo

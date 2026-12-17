@@ -1,11 +1,54 @@
 ## `Log.*`, `Diff.*` (with chunked blob protocol), and `Blame.*` IPC handlers.
 
-import std/[json, monotimes, os, strutils, times]
+import std/[json, locks, monotimes, os, strutils, tables, times]
 
 import nimi
 
-import ../[diff, gitops, store, types]
+import ../[diff, gitnative, gitops, store, types]
 import ./common
+
+# --- bounded response cache ------------------------------------------------
+# Successful responses are immutable for a given content key: Log.list keys
+# include a content fingerprint of HEAD + refs, commit file/diff keys include
+# the commit hash (Git objects are content-addressed). Large diffs with blob
+# tokens are never cached because their temp files expire.
+
+const ResponseCacheMaxEntries = 128
+
+var
+  respCacheLock: Lock
+  respCache: Table[string, string]
+initLock(respCacheLock)
+
+proc responseCacheGet(key: string, value: var string): bool =
+  acquire(respCacheLock)
+  if respCache.hasKey(key):
+    value = respCache[key]
+    result = true
+  release(respCacheLock)
+
+proc responseCachePut(key, value: string) =
+  if key.len == 0 or value.len > 260_000:
+    return
+  acquire(respCacheLock)
+  if respCache.len >= ResponseCacheMaxEntries and not respCache.hasKey(key):
+    respCache.clear()
+  respCache[key] = value
+  release(respCacheLock)
+
+proc isOkResponse(res: string): bool =
+  res.startsWith("{\"ok\":true")
+
+proc bit(b: bool): char =
+  if b: '1' else: '0'
+
+proc isFullHash(s: string): bool =
+  if s.len != 40:
+    return false
+  for c in s:
+    if c notin {'0'..'9', 'a'..'f', 'A'..'F'}:
+      return false
+  true
 
 # --- Log.list / files / refs ----------------------------------------------
 
@@ -24,11 +67,23 @@ proc logWork(args: string, context: IpcCallContext): string =
       let cursor = optStr(node, "cursor")
       let pickaxe = optStr(node, "pickaxe")
       let pickaxeRegex = optBool(node, "pickaxeRegex")
+      let offset = optInt(node, "offset", -1)
       if context.isCancelled:
         return errEnvelope("timeout", "已取消")
+      let stamp = repoStateFingerprint(path)
+      let cacheKey =
+        if stamp.ok:
+          "log\0" & path & "\0" & stamp.fp & "\0" & $limit & "\0" &
+            branch & "\0" & bit(allBranches) & "\0" & filterPath & "\0" &
+            cursor & "\0" & pickaxe & "\0" & bit(pickaxeRegex) & "\0" &
+            $offset
+        else: ""
+      var cached = ""
+      if cacheKey.len > 0 and responseCacheGet(cacheKey, cached):
+        return cached
       let started = getMonoTime()
       let page = logPage(path, limit, branch, allBranches, filterPath, cursor,
-                         pickaxe, pickaxeRegex)
+                         pickaxe, pickaxeRegex, offset)
       var data = newJObject()
       data["commits"] = toJson(page.commits)
       data["hasMore"] = %page.hasMore
@@ -36,6 +91,8 @@ proc logWork(args: string, context: IpcCallContext): string =
         data["nextCursor"] = %page.nextCursor
       data["ms"] = %((getMonoTime() - started).inMilliseconds)
       result = limited(okEnvelope(data), "提交列表")
+      if cacheKey.len > 0 and isOkResponse(result):
+        responseCachePut(cacheKey, result)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -52,8 +109,52 @@ proc filesWork(args: string, context: IpcCallContext): string =
         return errEnvelope("internal", "缺少 hash")
       if context.isCancelled:
         return errEnvelope("timeout", "已取消")
-      let entries = commitFiles(path, hash)
+      let light = optBool(node, "light")
+      let cacheKey =
+        if isFullHash(hash): "files\0" & path & "\0" & hash & "\0" & bit(light)
+        else: ""
+      var cached = ""
+      if responseCacheGet(cacheKey, cached):
+        return cached
+      var entries: seq[FileEntry]
+      var have = false
+      if light:
+        let native = commitFilesNative(path, hash, light = true)
+        if native.ok:
+          entries = native.files
+          have = true
+      if not have:
+        entries = commitFiles(path, hash)
       result = limited(okEnvelope(toJson(entries)), "提交文件列表")
+      if isOkResponse(result):
+        responseCachePut(cacheKey, result)
+    except CatchableError as e:
+      result = errEnvelope("internal", e.msg)
+
+proc fileStatsWork(args: string, context: IpcCallContext): string =
+  ## Full per-file +/- statistics for a commit, fetched after the light file
+  ## list so large commits paint and open their first diff immediately.
+  {.cast(gcsafe).}:
+    try:
+      let node = payload(args)
+      let path = requirePath(node)
+      let bad = readRepo(path)
+      if bad.len > 0:
+        return bad
+      let hash = optStr(node, "hash")
+      if hash.len == 0:
+        return errEnvelope("internal", "缺少 hash")
+      if context.isCancelled:
+        return errEnvelope("timeout", "已取消")
+      let cacheKey =
+        if isFullHash(hash): "stats\0" & path & "\0" & hash else: ""
+      var cached = ""
+      if cacheKey.len > 0 and responseCacheGet(cacheKey, cached):
+        return cached
+      let entries = commitFiles(path, hash)
+      result = limited(okEnvelope(toJson(entries)), "提交文件统计")
+      if cacheKey.len > 0 and isOkResponse(result):
+        responseCachePut(cacheKey, result)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -179,15 +280,26 @@ proc diffWork(args: string, context: IpcCallContext): string =
       let ignoreWs = optBool(node, "ignoreWhitespace")
       let contextLines = optInt(node, "contextLines", 3)
       let hash = optStr(node, "hash")
+      let oldPath = optStr(node, "oldPath")
+      let cacheKey =
+        if hash.len > 0 and isFullHash(hash):
+          "dcommit\0" & path & "\0" & hash & "\0" & file & "\0" & oldPath &
+            "\0" & bit(ignoreWs) & "\0" & $contextLines
+        else: ""
+      var cached = ""
+      if cacheKey.len > 0 and responseCacheGet(cacheKey, cached):
+        return cached
       var d: DiffFile
       if hash.len > 0:
-        d = diffOfCommit(path, hash, file, ignoreWs, contextLines)
+        d = diffOfCommit(path, hash, file, ignoreWs, contextLines, oldPath)
       else:
         d = diffOfWorkdir(path, file, optBool(node, "staged"),
                           optBool(node, "untracked"), ignoreWs, contextLines)
       if d.path.len == 0:
         d.path = file
       result = limited(okEnvelope(%*{"diff": parseJson(diffData(d))}), "Diff 详情")
+      if cacheKey.len > 0 and isOkResponse(result) and "\"token\"" notin result:
+        responseCachePut(cacheKey, result)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -253,12 +365,24 @@ proc diffRangeWork(args: string, context: IpcCallContext): string =
         return errEnvelope("internal", "缺少对比参数")
       if context.isCancelled:
         return errEnvelope("timeout", "已取消")
-      var d = diffOfRange(path, baseRev, headRev, file,
-                          optBool(node, "ignoreWhitespace"),
-                          optInt(node, "contextLines", 3))
+      let oldPath = optStr(node, "oldPath")
+      let ignoreWs = optBool(node, "ignoreWhitespace")
+      let contextLines = optInt(node, "contextLines", 3)
+      let cacheKey =
+        if isFullHash(baseRev) and isFullHash(headRev):
+          "drange\0" & path & "\0" & baseRev & "\0" & headRev &
+            "\0" & file & "\0" & oldPath & "\0" & bit(ignoreWs) & "\0" & $contextLines
+        else: ""
+      var cached = ""
+      if cacheKey.len > 0 and responseCacheGet(cacheKey, cached):
+        return cached
+      var d = diffOfRange(path, baseRev, headRev, file, ignoreWs, contextLines,
+                          oldPath)
       if d.path.len == 0:
         d.path = file
       result = limited(okEnvelope(%*{"diff": parseJson(diffData(d))}), "Diff 详情")
+      if cacheKey.len > 0 and isOkResponse(result) and "\"token\"" notin result:
+        responseCachePut(cacheKey, result)
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
@@ -367,6 +491,9 @@ proc registerLogDiffServices*() =
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 20_000),
     backgroundMethod("files", filesWork,
+      params = [ParamDef(name: "args", typ: "string")],
+      resultType = "string", timeoutMs = 20_000),
+    backgroundMethod("fileStats", fileStatsWork,
       params = [ParamDef(name: "args", typ: "string")],
       resultType = "string", timeoutMs = 20_000),
     backgroundMethod("refs", refsWork,
