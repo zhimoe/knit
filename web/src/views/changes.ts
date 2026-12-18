@@ -9,7 +9,6 @@ import { changeKey, esc, relativeDraftTime, shortcut, statusClass } from './util
 export const stagedFiles = (files: FileEntry[]): FileEntry[] => files.filter((file) => file.group === 'staged');
 
 export interface ChangesHeadOptions {
-  repo: Repo;
   files: FileEntry[];
   opState?: RepoOpState;
   rebaseInProgress?: boolean;
@@ -24,7 +23,6 @@ const OP_LABELS: Record<Exclude<RepoOpState, ''>, string> = {
 };
 
 export function renderChangesHead({
-  repo,
   files,
   opState = '',
   rebaseInProgress = false,
@@ -48,10 +46,7 @@ export function renderChangesHead({
   return `
     <span class="cv-head-icon ${hasChanges ? '' : 'clean'}">${icon(hasChanges ? 'file' : 'check')}</span>
     <div>
-      <div class="cv-head-title">Working changes
-        <button class="branch-pill" type="button" data-action="open-branches" title="管理分支">${icon('branch')}<span>${esc(
-          repo.branch ?? 'detached',
-        )}</span></button>
+      <div class="cv-head-title">工作区更改
         ${inProgressLabel ? `<span class="mbadge warn" style="margin-left:6px">${esc(inProgressLabel)}</span>` : ''}
       </div>
       <div class="cv-head-sub">
@@ -63,8 +58,7 @@ export function renderChangesHead({
           ${conflictCount ? `<span class="sep">·</span><span style="color:var(--red);font-weight:550">${conflictCount} 冲突</span>` : ''}
           <span class="sep">·</span>
           <span class="plus">+${totalAdd}</span><span class="minus">−${totalDel}</span><span class="sep">·</span>
-          <span><span id="changesCheckedCount">${stagedCount}</span> / ${files.length} 已暂存</span><span class="sep">·</span>
-          <span>草稿按仓库记忆</span>`
+          <span><span id="changesCheckedCount">${stagedCount}</span> / ${files.length} 已暂存</span>`
             : `<span>工作区干净</span><span class="sep">·</span><span>没有未提交的更改</span>`
         }
       </div>
@@ -94,9 +88,8 @@ export function renderChangesHead({
       }
       ${
         hasChanges
-          ? `<button class="cv-full-btn" type="button" data-act="stash-push" title="暂存全部未提交改动（含未跟踪文件）到 git stash">${icon('layers')} Stash</button>
-             <button class="cv-full-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">${icon('expand')} 全页 Diff</button>
-             <span class="cv-head-hint">勾选即暂存（git add），右下提交</span>`
+          ? `<button class="cv-full-btn" type="button" data-action="expand-diff" title="全页面查看当前文件 diff">${icon('expand')} 全页 Diff</button>
+             <span class="cv-head-hint">勾选左侧文件即暂存（git add），右下提交</span>`
           : ''
       }
     </div>`;
@@ -185,36 +178,58 @@ export function renderChangesTreePanel(
       </div>`;
   }
 
-  const staged = stagedFiles(files);
-  const allStaged = staged.length === files.length && files.length > 0;
+  const staged = files.filter((f) => f.group === 'staged');
+  const unstagedAll = files.filter((f) => f.group !== 'staged');
+  const unstagedTracked = unstagedAll.filter((f) => !f.untracked);
+  const untracked = unstagedAll.filter((f) => f.untracked);
   const totalAdd = files.reduce((s, f) => s + Math.max(0, f.additions), 0);
   const totalDel = files.reduce((s, f) => s + Math.max(0, f.deletions), 0);
+  const selectedFile = files.find((f) => changeKey(f) === selectedKey) ?? null;
+  const discardLabel = selectedFile ? '放弃所选更改' : '放弃全部未暂存更改';
+  const discardTitle = selectedFile
+    ? `放弃所选文件 ${selectedFile.path} 的本地更改（会先弹出确认并列出路径）`
+    : '放弃所有未暂存文件的本地更改（会先弹出确认并列出路径）';
 
-  const tracked = files.filter((f) => !f.untracked);
-  const untracked = files.filter((f) => f.untracked);
+  const stagedRows = staged.length
+    ? `<div class="cv-group" data-group="staged">
+        <div class="cv-group-head">
+          <span class="cv-group-title">${icon('check')} 已暂存</span>
+          <span class="cv-group-count">${staged.length}</span>
+          <span class="spacer"></span>
+          <button class="cv-group-btn" type="button" data-action="unstage-all" title="取消暂存全部文件（git reset）">全部取消暂存</button>
+        </div>
+        ${renderTreeRows(buildPathTree(staged), selectedKey, collapsedSet, 0)}
+      </div>`
+    : '';
 
-  const trackedHtml = tracked.length ? renderTreeRows(buildPathTree(tracked), selectedKey, collapsedSet, 0) : '';
-  const untrackedHtml = untracked.length
-    ? `${tracked.length ? '<div class="tree-section-divider"></div>' : ''}
-      <div class="tree-section-title">
+  const untrackedBlock = untracked.length
+    ? `<div class="tree-section-title">
         ${icon('file-plus')}<span>未跟踪文件</span>
         <span class="tree-section-count">${untracked.length}</span>
-        <span class="tree-section-note">未忽略</span>
+        <span class="tree-section-note">未被 .gitignore 忽略</span>
       </div>
       ${renderTreeRows(buildPathTree(untracked), selectedKey, collapsedSet, 0)}`
     : '';
 
+  const unstagedRows = unstagedAll.length
+    ? `<div class="cv-group" data-group="unstaged">
+        <div class="cv-group-head">
+          <span class="cv-group-title">${icon('edit')} 未暂存</span>
+          <span class="cv-group-count">${unstagedAll.length}</span>
+          <span class="spacer"></span>
+          <button class="cv-group-btn" type="button" data-action="stage-all" title="暂存全部未暂存文件（含未跟踪文件，git add）">全部暂存</button>
+        </div>
+        ${unstagedTracked.length ? renderTreeRows(buildPathTree(unstagedTracked), selectedKey, collapsedSet, 0) : ''}
+        ${untrackedBlock}
+      </div>`
+    : '';
+
   return `
     <div class="cv-tree-head">
-      <label class="check-wrap">
-        <input type="checkbox" id="selectAllChanges" data-select-all="1" ${allStaged ? 'checked' : ''}>
-        <span class="check-box">${icon('check')}</span>
-        <span>全选</span>
-      </label>
-      <span class="change-count" id="changeCount">${staged.length} / ${files.length}</span>
+      <span class="cv-tree-summary">已暂存 <b>${staged.length}</b> · 未暂存 <b>${unstagedAll.length}</b></span>
       <button class="discard-btn" id="discardChangesBtn" type="button" data-action="discard-changes"
-        title="检查将还原或直接删除的文件">
-        ${icon('undo')}<span>放弃更改</span>
+        title="${esc(discardTitle)}">
+        ${icon('undo')}<span>${discardLabel}</span>
       </button>
       <span class="spacer"></span>
       <span class="change-total">
@@ -222,7 +237,7 @@ export function renderChangesTreePanel(
         <span class="minus">−${totalDel}</span>
       </span>
     </div>
-    <div class="cv-tree-scroll">${trackedHtml}${untrackedHtml}</div>`;
+    <div class="cv-tree-scroll">${stagedRows}${unstagedRows}</div>`;
 }
 
 export interface ChangesDiffOptions {

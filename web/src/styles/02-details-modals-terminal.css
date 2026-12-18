@@ -661,7 +661,7 @@
 .muted { color: var(--muted-2); }
 
 @media (max-width: 1340px) {
-  :root { --details-w: clamp(400px, 41vw, 560px); }
+  :root { --details-w: clamp(440px, 45vw, 620px); }
   .workspace { grid-template-columns: 238px minmax(380px, 1fr) 5px var(--details-w); }
   .mini-search { width: 142px; }
   .log-tools { gap: 4px; }
@@ -670,7 +670,7 @@
   .proto-pill { font-size: 9px; }
 }
 @media (max-width: 1180px) {
-  :root { --details-w: 410px; }
+  :root { --details-w: 440px; }
   .workspace { grid-template-columns: 228px minmax(360px, 1fr) 5px var(--details-w); }
   .cmdbar { width: 230px; margin-left: 8px; }
   .foot-hint { display: none; }

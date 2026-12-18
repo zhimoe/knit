@@ -10,9 +10,12 @@ import {
   renderBranchFilterPopover,
   renderCommandPalette,
   renderHistoryPopover,
+  renderMoreFiltersPopover,
   renderPathFilterPopover,
   renderPickaxePopover,
+  renderSidebarMorePopover,
   renderTimeFilterPopover,
+  renderToolsPopover,
 } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
 import { changeKey, filePaths } from '../views/util';
@@ -45,6 +48,7 @@ import {
   refreshAfterWrite,
   refreshStatus,
   rescan,
+  resetLogScroll,
   selectRepo,
   stepDiffFile,
   switchTab,
@@ -78,6 +82,18 @@ import { addTerminalTab, ensureTerminalTab, startTerminalSession } from '../term
 // --- event delegation -----------------------------------------------------
 
 export function openFilterPopover(kind: string, anchor: HTMLElement): void {
+  if (kind === 'sidebar-more') {
+    showPopover(anchor, 'pop-sidebar-more', renderSidebarMorePopover(), 240, 'left');
+    return;
+  }
+  if (kind === 'tools') {
+    showPopover(anchor, 'pop-tools', renderToolsPopover(), 260, 'right');
+    return;
+  }
+  if (kind === 'morefilters') {
+    showPopover(anchor, 'pop-morefilters', renderMoreFiltersPopover(state.fileFilter, state.pickaxeQuery), 290, 'left');
+    return;
+  }
   const repo = selectedRepo();
   if (!repo) return;
   if (kind === 'branch') {
@@ -127,7 +143,7 @@ export function openCommitContextMenu(commit: Commit, x: number, y: number): voi
     { id: 'cherry', label: 'Cherry-pick 到当前分支', icon: 'check' },
     { id: 'revert', label: 'Revert 回滚此提交', icon: 'undo' },
     { id: 'rebase', label: 'Rebase -i（以此提交为基点）…', icon: 'branch' },
-    { id: 'patch', label: '导出 Patch 到 Shelf', icon: 'layers' },
+    { id: 'patch', label: '导出补丁到 Shelf', icon: 'layers' },
     { id: 'd3', divider: true },
     { id: 'reset-soft', label: 'Reset --soft 到此提交', icon: 'undo' },
     { id: 'reset-mixed', label: 'Reset --mixed 到此提交', icon: 'undo' },
@@ -142,7 +158,7 @@ export function openCommitContextMenu(commit: Commit, x: number, y: number): voi
         await navigator.clipboard.writeText(commit.subject).catch(() => undefined);
         toast('已复制提交信息', 'success');
       } else if (id === 'new-branch') {
-        await openBranchModal('branches');
+        await openBranchModal('branches', true);
         const startEl = document.getElementById('bmNewStart') as HTMLInputElement | null;
         if (startEl) startEl.value = commit.shortHash;
         (document.getElementById('bmNewName') as HTMLInputElement | null)?.focus();
@@ -290,7 +306,11 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
     case 'clear-commit-search': {
       state.filterQuery = '';
       state.commitIndex = 0;
-      renderLogArea();
+      resetLogScroll();
+      await loadLog();
+      const first = state.commitFiles[0];
+      if (first) await openCommitDiff(first);
+      render();
       return;
     }
     case 'clear-log-filters': {
@@ -302,6 +322,7 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       state.pickaxeQuery = '';
       state.pickaxeRegex = false;
       state.commitIndex = 0;
+      resetLogScroll();
       await loadLog();
       const first = state.commitFiles[0];
       if (first) await openCommitDiff(first);
@@ -348,8 +369,23 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       return;
     }
     case 'change-root': {
-      state.modal = { kind: 'root' };
-      renderModal();
+      openSettingsModal(true);
+      return;
+    }
+    case 'stage-all': {
+      if (!repo) return;
+      const paths = Array.from(
+        new Set(state.changes.filter((f) => f.group !== 'staged').flatMap((f) => filePaths(f))),
+      );
+      if (paths.length) await stageFilesBatch(paths, true);
+      return;
+    }
+    case 'unstage-all': {
+      if (!repo) return;
+      const paths = Array.from(
+        new Set(state.changes.filter((f) => f.group === 'staged').flatMap((f) => filePaths(f))),
+      );
+      if (paths.length) await stageFilesBatch(paths, false);
       return;
     }
     case 'add-root': {
@@ -428,6 +464,7 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       if (path) {
         state.fileFilter = path;
         state.commitIndex = 0;
+        resetLogScroll();
         await switchTab('log');
         await loadLog();
         const first = state.commitFiles[0];
@@ -436,22 +473,51 @@ export async function handleNamedAction(action: string, el: HTMLElement): Promis
       }
       return;
     }
+    case 'commit-more': {
+      const commit = currentCommit();
+      if (!commit) return;
+      const rect = el.getBoundingClientRect();
+      openCommitContextMenu(commit, Math.round(rect.left), Math.round(rect.bottom + 4));
+      return;
+    }
     case 'goto-parent': {
       const hash = el.dataset.hash;
-      if (hash) {
-        const idx = visibleCommitList().findIndex((c) => c.hash === hash);
-        if (idx >= 0) {
-          state.compare = null;
-          state.selectedHashes.clear();
-          state.imagePreview = null;
-          state.commitIndex = idx;
-          state.filesHash = '';
-          await loadCommitFiles();
-          const first = state.commitFiles[0];
-          if (first) await openCommitDiff(first);
-          render();
+      if (!hash) return;
+      let idx = visibleCommitList().findIndex((c) => c.hash === hash);
+      if (idx < 0) {
+        const filtering = Boolean(
+          state.filterQuery ||
+            state.authorFilter ||
+            state.timeFilter !== 'all' ||
+            state.fileFilter ||
+            state.pickaxeQuery,
+        );
+        if (filtering) {
+          toast('当前有筛选条件，清除筛选后才能跳转到尚未加载的父提交', 'info');
+          return;
+        }
+        let guard = 0;
+        while (idx < 0 && state.logHasMore && guard < 30) {
+          await loadMoreLog();
+          guard += 1;
+          idx = visibleCommitList().findIndex((c) => c.hash === hash);
         }
       }
+      if (idx < 0) {
+        toast(`未在当前历史中找到父提交 ${hash.slice(0, 7)}`);
+        return;
+      }
+      state.compare = null;
+      state.selectedHashes.clear();
+      state.imagePreview = null;
+      state.commitIndex = idx;
+      state.filesHash = '';
+      renderLogArea();
+      document.querySelector(`.commit-row[data-commit="${idx}"]`)?.scrollIntoView({ block: 'nearest' });
+      await loadCommitFiles();
+      const first = state.commitFiles[0];
+      if (first) await openCommitDiff(first);
+      render();
       return;
     }
     case 'amend-last-commit': {

@@ -185,9 +185,12 @@ export function renderDetails(opts: DetailsOptions): string {
       ? commit.parents
           .map((hash) => {
             const exists = allCommits.some((c) => c.hash === hash);
-            return `<button class="parent-link" type="button" ${
-              exists ? `data-action="goto-parent" data-hash="${esc(hash)}"` : 'disabled'
-            } title="${esc(hash)}">${esc(hash.slice(0, 7))}</button>`;
+            const tip = exists
+              ? `跳转到父提交 ${hash}`
+              : `父提交 ${hash} 尚未加载；点击会继续加载更早历史并跳转`;
+            return `<button class="parent-link" type="button" data-action="goto-parent" data-hash="${esc(
+              hash,
+            )}" title="${esc(tip)}">${esc(hash.slice(0, 7))}</button>`;
           })
           .join(' ')
       : `<span>root commit</span>`;
@@ -213,7 +216,9 @@ export function renderDetails(opts: DetailsOptions): string {
           <button class="action-btn" type="button" data-action="expand-diff" title="全页面查看当前所选文件的 diff">
             ${icon('expand')} 全页 diff
           </button>
-          <span class="meta-hint">更多提交操作（Cherry-pick / Revert / Rebase -i / Patch）请右键点击中间的提交</span>
+          <button class="action-btn" type="button" data-action="commit-more" title="提交操作：Cherry-pick / Revert / 导出补丁 / Rebase -i / Reset（也可右键点击提交行）">
+            ${icon('more')} 更多操作
+          </button>
           <span class="spacer"></span>
           <span class="parent-line">${icon('branch')} parent ${parentLinks}</span>
         </div>

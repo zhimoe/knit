@@ -1,15 +1,19 @@
 import type { HostState } from '../types';
-import { icon } from './icons';
+import { basenameOf, icon } from './icons';
 import { esc } from './util';
 
 export interface SettingsModalOptions {
   host: HostState;
   theme: 'light' | 'dark';
   saving: boolean;
+  excluded: string[];
+  allGlobs: string[];
 }
 
-export function renderSettingsModal({ host, theme, saving }: SettingsModalOptions): string {
-  const globsText = host.excludeGlobs.join(', ');
+export function renderSettingsModal({ host, theme, saving, excluded, allGlobs }: SettingsModalOptions): string {
+  const globs = host.excludeGlobs;
+  const globsText = globs.join(', ');
+  const extraRoots = host.extraRoots ?? [];
   const protectedText = host.protectedBranches.join(', ');
   const editorArgs = host.editor.args.join(' ');
   const termArgs = host.terminal.args.join(' ');
@@ -19,14 +23,12 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
       <div class="modal medium" role="dialog" aria-modal="true" aria-label="应用设置">
         <div class="mhead">
           <span class="mhead-title">${icon('gear')} 应用设置</span>
-          <span class="mbadge">实时持久化到 settings.json</span>
-          <span class="spacer"></span>
-          <button class="btn" type="button" data-modal-close="1">关闭</button>
+          <span class="mbadge">点击「保存设置」后写入 settings.json</span>
         </div>
 
         <div class="modal-body settings-body">
           <div class="settings-grid">
-            <div class="settings-section">
+            <div class="settings-section" id="settingsWorkspace">
               <div class="settings-sec-title">工作区与扫描</div>
               <div class="field-group">
                 <label class="field-label" for="setRoot">工作区根目录</label>
@@ -34,7 +36,28 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
                   <input class="field-input" id="setRoot" value="${esc(host.root)}" spellcheck="false" autocomplete="off">
                   <button class="btn" type="button" data-act="picksettingsroot">浏览…</button>
                 </div>
+                <div class="field-hint">自动发现该目录下含 .git 的仓库</div>
               </div>
+
+              <div class="field-group">
+                <span class="field-label">附加目录 / 仓库（<span id="setExtraRootCount">${extraRoots.length}</span>）</span>
+                <div class="exclude-chips" id="setExtraRootsList">
+                  ${extraRoots
+                    .map(
+                      (p) => `<span class="exclude-chip" data-extra-root-path="${esc(p)}" title="${esc(p)}">${esc(
+                        basenameOf(p),
+                      )}<button type="button" data-settings-extra-remove="${esc(p)}" title="移除 ${esc(p)}">${icon(
+                        'x',
+                      )}</button></span>`,
+                    )
+                    .join('')}
+                </div>
+                <div class="field-row" style="margin-top:6px">
+                  <button class="btn" type="button" id="setAddExtraRoot">${icon('plus')} 添加目录 / 仓库…</button>
+                  <span class="field-hint">补扫主根目录之外或更深层的仓库</span>
+                </div>
+              </div>
+
               <div class="field-row-2">
                 <div class="field-group">
                   <label class="field-label" for="setDepth">扫描深度（1-8，默认 2）</label>
@@ -45,6 +68,38 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
                   <input class="field-input" id="setGlobs" value="${esc(globsText)}" placeholder="node_modules, target, dist" spellcheck="false">
                 </div>
               </div>
+              <div class="field-group">
+                <span class="field-label">常用排除目录（点击切换）</span>
+                <div class="exclude-chips">
+                  ${allGlobs
+                    .map((glob) => {
+                      const on = globs.includes(glob);
+                      return `<button class="btn${on ? ' primary' : ''}" type="button" data-settings-glob="${esc(
+                        glob,
+                      )}" aria-pressed="${on}" style="height:24px;font-size:10px;padding:0 8px">${esc(glob)}/</button>`;
+                    })
+                    .join('')}
+                </div>
+              </div>
+
+              ${
+                excluded.length
+                  ? `<div class="field-group">
+                      <span class="field-label">已从仓库列表排除（<span id="setExcludedCount">${excluded.length}</span>）</span>
+                      <div class="exclude-chips" id="setExcludedList">
+                        ${excluded
+                          .map(
+                            (p) => `<span class="exclude-chip" data-excluded-repo-path="${esc(p)}" title="${esc(
+                              p,
+                            )}">${esc(basenameOf(p))}<button type="button" data-settings-excluded-restore="${esc(
+                              p,
+                            )}" title="恢复到仓库列表">${icon('eye')}</button></span>`,
+                          )
+                          .join('')}
+                      </div>
+                    </div>`
+                  : ''
+              }
             </div>
 
             <div class="settings-section">
@@ -112,7 +167,7 @@ export function renderSettingsModal({ host, theme, saving }: SettingsModalOption
         </div>
 
         <div class="modal-foot">
-          <span class="modal-tip">修改根目录后会自动触发重新扫描</span>
+          <span class="modal-tip">修改仅在点击「保存设置」后写入；根目录 / 附加目录 / 扫描规则变更会触发重新扫描</span>
           <span class="spacer"></span>
           <button class="btn" type="button" data-modal-close="1">取消</button>
           <button class="btn primary" type="button" id="saveSettingsBtn" ${saving ? 'disabled' : ''}>${

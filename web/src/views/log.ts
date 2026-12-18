@@ -5,6 +5,8 @@ import { absTime, avatarChip, basenameOf, highlightMatch, icon, langMeta } from 
 import { commitDate, esc, MOD_KEY } from './util';
 
 export const LOG_ROW_HEIGHT = GRAPH_ROW_H;
+export const LOG_INITIAL_LIMIT = 60;
+export const LOG_PAGE_SIZE = 100;
 const VIRTUAL_THRESHOLD = 120;
 const OVERSCAN = 14;
 
@@ -102,7 +104,7 @@ export function logGraphWidth(commits: Commit[]): number {
 }
 
 export function renderLogFilters(repo: Repo, filter: LogFilterState): string {
-  const branchValue = filter.branchAll ? '全部分支' : repo.branch ?? 'detached';
+  const branchValue = filter.branchAll ? '全部引用' : repo.branch ?? 'detached';
   const authorValue = filter.author || '全部作者';
   const timeValue = {
     all: '全部时间',
@@ -110,33 +112,86 @@ export function renderLogFilters(repo: Repo, filter: LogFilterState): string {
     week: '最近 7 天',
     month: '最近 30 天',
   }[filter.time];
-  const pathValue = filter.filterPath ? basenameOf(filter.filterPath) : '全部路径';
+  const pathActive = Boolean(filter.filterPath);
+  const pickaxeActive = Boolean(filter.pickaxe?.trim());
   const pickaxeValue = filter.pickaxe?.trim()
     ? `${filter.pickaxeRegex ? '/' : ''}${filter.pickaxe.trim()}${filter.pickaxeRegex ? '/' : ''}`
-    : '代码搜索';
+    : '';
 
-  const chips = [
-    { type: 'branch', label: '分支', value: branchValue, active: filter.branchAll, ic: 'branch' },
-    { type: 'author', label: '作者', value: authorValue, active: Boolean(filter.author), ic: 'user' },
-    { type: 'time', label: '时间', value: timeValue, active: filter.time !== 'all', ic: 'clock' },
-    { type: 'path', label: '路径', value: pathValue, active: Boolean(filter.filterPath), ic: 'file-search' },
-    { type: 'pickaxe', label: '代码', value: pickaxeValue, active: Boolean(filter.pickaxe?.trim()), ic: 'code' },
+  const primaryChips: { type: string; label: string; value: string; active: boolean; ic: string; title: string }[] = [
+    {
+      type: 'branch',
+      label: '范围',
+      value: branchValue,
+      active: filter.branchAll,
+      ic: 'branch',
+      title: 'Log 历史范围：只显示当前分支历史，或显示全部本地 / 远端分支与标签（--all）。切换分支请用主区上方的分支按钮',
+    },
+    {
+      type: 'author',
+      label: '作者',
+      value: authorValue,
+      active: Boolean(filter.author),
+      ic: 'user',
+      title: '按提交作者筛选全部历史',
+    },
+    {
+      type: 'time',
+      label: '时间',
+      value: timeValue,
+      active: filter.time !== 'all',
+      ic: 'clock',
+      title: '按提交时间筛选全部历史',
+    },
   ];
+  // Rarely used filters stay visible only while active; otherwise they live in "更多筛选".
+  const activeExtraChips: { type: string; label: string; value: string; active: boolean; ic: string; title: string }[] = [];
+  if (pathActive && filter.filterPath) {
+    activeExtraChips.push({
+      type: 'path',
+      label: '路径',
+      value: basenameOf(filter.filterPath),
+      active: true,
+      ic: 'file-search',
+      title: '路径筛选：只显示涉及该文件路径的提交',
+    });
+  }
+  if (pickaxeActive) {
+    activeExtraChips.push({
+      type: 'pickaxe',
+      label: '变更搜索',
+      value: pickaxeValue,
+      active: true,
+      ic: 'code',
+      title: 'Pickaxe 代码变更搜索：查找新增或删除内容包含关键词的提交（git log -S / -G）',
+    });
+  }
 
-  return (
-    chips
-      .map(
-        (chip) => `
+  const chipHtml = (chip: { type: string; label: string; value: string; active: boolean; ic: string; title: string }): string => `
       <button class="filter-chip ${chip.active ? 'active' : ''}" type="button"
         data-pop="${chip.type}" data-popover-trigger="1"
-        title="${esc(chip.label)}筛选${chip.active ? '（已启用）' : ''}">
+        title="${esc(chip.title)}${chip.active ? '（已启用）' : ''}">
         ${icon(chip.ic)}
         <span class="filter-label">${chip.label}</span>
         <span class="filter-value">${esc(chip.value)}</span>
         ${icon('chevron-down', 'ic chev')}
-      </button>`,
-      )
+      </button>`;
+
+  const moreChip = `
+      <button class="filter-chip filter-more${pathActive || pickaxeActive ? ' has-active' : ''}" type="button"
+        data-pop="morefilters" data-popover-trigger="1"
+        title="更多筛选：按文件路径或代码增删内容（Pickaxe）筛选">
+        ${icon('search')}
+        <span class="filter-label">更多筛选</span>
+        ${icon('chevron-down', 'ic chev')}
+      </button>`;
+
+  return (
+    primaryChips
+      .map(chipHtml)
       .join('') +
+    activeExtraChips.map(chipHtml).join('') +
+    moreChip +
     (hasActiveLogFilters(filter)
       ? `<button class="filter-reset" type="button" data-action="clear-log-filters">清除筛选</button>`
       : '')
@@ -238,7 +293,9 @@ function renderCommitRow(
 
 const loadMoreRow = (hasMore: boolean, loadingMore: boolean): string => {
   if (!hasMore) return '';
-  return `<div class="logmore" data-act="loadmorelog">${loadingMore ? '正在加载更多提交…' : '加载更多提交（+200）'}</div>`;
+  return `<div class="logmore" data-act="loadmorelog">${
+    loadingMore ? '正在加载更多提交…' : `向下滚动或点击加载更早提交（+${LOG_PAGE_SIZE}）`
+  }</div>`;
 };
 
 export function renderLogRows(
@@ -249,6 +306,7 @@ export function renderLogRows(
     query?: string;
     filterPath?: string | null;
     filtering?: boolean;
+    loading?: boolean;
     scrollTop?: number;
     viewportHeight?: number;
     hasMore?: boolean;
@@ -257,6 +315,14 @@ export function renderLogRows(
   } = {},
 ): string {
   if (!commits.length) {
+    if (opts.loading) {
+      return `
+      <div class="empty-log">
+        <span class="empty-icon">${icon('history')}</span>
+        <strong>正在读取提交历史…</strong>
+        <span>会先显示最近的提交，向下滚动继续加载更早的历史。</span>
+      </div>`;
+    }
     let title = '没有可显示的提交';
     let desc = '这个仓库还没有提交记录。';
     if (opts.filterPath) {
@@ -308,17 +374,25 @@ export function renderLogRows(
 
 export function renderLogFooter(filter: LogFilterState): string {
   const filtering = hasActiveLogFilters(filter);
+  const countText = filtering
+    ? filter.hasMore
+      ? `已加载 ${filter.shown} 个匹配提交`
+      : `匹配 ${filter.shown} 个提交`
+    : filter.hasMore
+      ? `已加载最近 ${filter.total} 个提交`
+      : `${filter.total} 个提交`;
   return `
-    <span class="foot-count">${filtering ? `筛选 ${filter.shown} / ${filter.total}` : `${filter.total} 个提交`}</span>
-    ${filter.ms > 0 ? `<span class="sep">·</span><span>${filter.ms} ms</span>` : ''}
+    <span class="foot-count">${countText}</span>
     <span class="spacer"></span>
     ${filtering ? `<button class="foot-btn" type="button" data-action="clear-log-filters">清除筛选</button>` : ''}
     ${
       filter.hasMore
-        ? `<button class="foot-btn" type="button" data-act="loadmorelog">${filter.loadingMore ? '加载中…' : '加载更早的提交'}</button>`
+        ? `<button class="foot-btn" type="button" data-act="loadmorelog">${
+            filter.loadingMore ? '加载中…' : `加载更早的提交 (+${LOG_PAGE_SIZE})`
+          }</button>`
         : ''
     }
-    <span class="foot-hint"><kbd>↑</kbd><kbd>↓</kbd> 导航 · <kbd>${MOD_KEY}</kbd> 多选</span>`;
+    <span class="foot-hint"><kbd>↑</kbd><kbd>↓</kbd> 导航 · <kbd>${MOD_KEY}</kbd>/Shift 点击多选</span>`;
 }
 
 export function renderQuickChanges(
@@ -360,7 +434,7 @@ export function renderQuickChanges(
         ${draft ? `<span class="qc-draft" title="${esc(draft.text)}">草稿 · ${esc(firstLine)}</span>` : ''}
       </span>
       <span class="qc-actions">
-        <span class="qc-open">${icon('unified')} 查看并提交 <span class="qc-hint">${staged}/${files.length}</span></span>
+        <span class="qc-open">${icon('unified')} 查看并提交 <span class="qc-hint">已暂存 ${staged}/${files.length}</span></span>
       </span>`,
   };
 }

@@ -86,6 +86,11 @@ function renderRepoRow(repo: Repo, excluded: boolean, selectedId: string, query:
           <span class="repo-time">${esc(timeCompact(repo.lastCommitAt))}</span>
         </span>
       </span>
+      ${
+        excluded
+          ? ''
+          : `<button class="repo-action repo-more" type="button" data-repo-menu="${esc(repo.path)}" title="更多仓库操作" aria-label="更多仓库操作">${icon('more')}</button>`
+      }
       <button class="repo-action" type="button" ${
         excluded
           ? `data-restore="${esc(repo.path)}" title="恢复到仓库列表"`
@@ -115,8 +120,10 @@ function renderHandRow(repo: Repo, selectedId: string, query: string): string {
   return `
     <div class="repo-row hand-row ${repo.id === selectedId ? 'active' : ''}"
       role="listitem" tabindex="0" data-repo="${esc(repo.path)}"
-      title="Worktree · ${esc(shortPath(repo.path))}">
-      <span class="hand-pill">${esc(tag)}</span>
+      title="工作树（Worktree）· ${esc(shortPath(repo.path))}">
+      <span class="hand-pill" title="${esc(
+        repo.handId ? `Hand 工作树 · 独立分支的附加工作目录（hand:${repo.handId}）` : 'Worktree 附加工作目录',
+      )}">${esc(tag)}</span>
       <span class="repo-info">
         <span class="repo-line1">
           <span class="repo-branch">${highlightMatch(branchText, query)}</span>
@@ -326,12 +333,14 @@ export const renderSidebar = ({
   }
 
   const foot = `
-    <span class="foot-dot"></span>
-    <span>${repos.length} 个仓库已索引</span>
+    <span class="foot-dot" title="已索引仓库"></span>
+    <span class="foot-repos" title="${repos.length} 个仓库已索引">${repos.length} 仓库</span>
     <span class="sep">·</span>
-    <span>${activeAll.length} 启用</span>
+    <span title="已启用（未排除）的仓库">${activeAll.length} 启用</span>
     <span class="spacer"></span>
-    <span class="kbd-hint">${clockTime(lastRefresh || Date.now())}</span>`;
+    <span class="foot-refresh" title="仓库状态最近一次刷新时间（本地时间）">${
+      lastRefresh ? `状态刷新 ${clockTime(lastRefresh)}` : '状态未刷新'
+    }</span>`;
 
   return { html, meta, foot, visible, activeCount: activeAll.length };
 };

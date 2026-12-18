@@ -227,10 +227,19 @@ proc attachRefs*(commits: var seq[Commit], refs: seq[tuple[hash, name: string]])
 
 proc logOfCli*(repoPath: string, limit: int, branch = "", allBranches = false,
                path = "", cursor = "", pickaxe = "",
-               pickaxeRegex = false, offset = -1): seq[Commit] =
+               pickaxeRegex = false, offset = -1,
+               author = "", since = "", query = ""): seq[Commit] =
   var args = @["-c", "i18n.logOutputEncoding=UTF-8",
                "log", "-z", "--no-color",
                "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%b"]
+  if author.len > 0:
+    args.add "--author=" & author
+  if since.len > 0:
+    args.add "--since=" & since
+  if query.len > 0:
+    args.add "--fixed-strings"
+    args.add "--regexp-ignore-case"
+    args.add "--grep=" & query
   if offset >= 0:
     if offset > 0:
       args.add "--skip=" & $offset
@@ -307,19 +316,23 @@ proc logOfCli*(repoPath: string, limit: int, branch = "", allBranches = false,
 
 proc logPage*(repoPath: string, limit: int, branch = "", allBranches = false,
               path = "", cursor = "", pickaxe = "",
-              pickaxeRegex = false, offset = -1): tuple[commits: seq[Commit],
+              pickaxeRegex = false, offset = -1,
+              author = "", since = "", query = ""): tuple[commits: seq[Commit],
               hasMore: bool, nextCursor: string] =
   ## Paginated log: in-process native reader (or libgit2) for normal/branch/all
-  ## logs; Git CLI fallback for --follow, pickaxe, or unsupported repositories.
-  if path.len == 0 and pickaxe.len == 0:
+  ## logs; Git CLI fallback for --follow, pickaxe, filters, or unsupported
+  ## repositories.
+  let plain = path.len == 0 and pickaxe.len == 0 and author.len == 0 and
+              since.len == 0 and query.len == 0
+  if plain:
     let native = logPageNative(repoPath, limit, branch, allBranches, cursor)
     if native.ok:
       return (native.commits, native.hasMore, native.nextCursor)
   when defined(knitLibgit2):
-    if path.len == 0 and pickaxe.len == 0:
+    if plain:
       return logOfLib(repoPath, limit, branch, allBranches, cursor)
   let fetched = logOfCli(repoPath, limit + 1, branch, allBranches, path, cursor,
-                         pickaxe, pickaxeRegex, offset)
+                         pickaxe, pickaxeRegex, offset, author, since, query)
   if fetched.len > limit:
     result.commits = fetched[0 ..< limit]
     result.hasMore = true
@@ -330,9 +343,10 @@ proc logPage*(repoPath: string, limit: int, branch = "", allBranches = false,
 
 proc logOf*(repoPath: string, limit: int, branch = "", allBranches = false,
             path = "", cursor = "", pickaxe = "",
-            pickaxeRegex = false, offset = -1): seq[Commit] =
+            pickaxeRegex = false, offset = -1,
+            author = "", since = "", query = ""): seq[Commit] =
   logPage(repoPath, limit, branch, allBranches, path, cursor, pickaxe,
-          pickaxeRegex, offset).commits
+          pickaxeRegex, offset, author, since, query).commits
 
 # --- file lists -----------------------------------------------------------
 

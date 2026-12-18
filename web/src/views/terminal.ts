@@ -1,10 +1,10 @@
-import type { Commit, Repo } from '../types';
+import type { Repo } from '../types';
 import type { TermTab } from '../state';
 import { icon, shortPath } from './icons';
 import { esc, TERM_MOD } from './util';
 
 export function renderTerminalNoRepo(): string {
-  return `<div class="term-head">
+  return `<div class="term-head term-head-collapsed">
     <div class="term-tabs">
       <span class="term-tab active">${icon('terminal')}<span>终端</span></span>
     </div>
@@ -14,14 +14,24 @@ export function renderTerminalNoRepo(): string {
 
 export function renderTerminalHeader(
   repo: Repo,
-  commit: Commit | null,
   open: boolean,
   tabs: TermTab[],
   activeId: string,
 ): string {
-  const ctxLabel = commit
-    ? `@ ${commit.shortHash} · ${repo.branch ?? 'detached'}`
-    : `${repo.name} · ${repo.branch ?? 'detached'}`;
+  if (!open) {
+    const label = tabs.length ? `终端 (${tabs.length})` : '终端';
+    return `<div class="term-head term-head-collapsed">
+      <div class="term-tabs">
+        <button class="term-tab" type="button" data-action="open-terminal" title="展开终端（${TERM_MOD}J）">
+          ${icon('terminal')}<span>${label}</span>
+        </button>
+      </div>
+      <div class="term-actions">
+        <span class="term-shortcut" title="切换终端快捷键"><kbd>${TERM_MOD}J</kbd></span>
+        <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="展开终端（${TERM_MOD}J）">${icon('chevron-up')}</button>
+      </div>
+    </div>`;
+  }
   const tabHtml = tabs
     .map((tab) => {
       const active = tab.id === activeId;
@@ -38,18 +48,23 @@ export function renderTerminalHeader(
     : `<button class="term-tab" type="button" data-action="open-terminal" title="打开终端">
         ${icon('terminal')}<span>终端</span>
       </button>`;
+  const ctxLabel = `${repo.name} · ${repo.branch ?? 'detached'}`;
   return `<div class="term-head">
     <div class="term-tabs">
       ${tabHtml}${launcher}
       <button class="term-tab-add" type="button" data-action="new-terminal" title="新建终端">${icon('plus')}</button>
     </div>
     <div class="term-actions">
-      <span class="term-ctx" title="${esc(shortPath(repo.path))}">
+      <span class="term-ctx" title="终端启动目录：${esc(shortPath(repo.path))}（选择仓库根目录）">
         ${icon('terminal')}<span>${esc(ctxLabel)}</span>
       </span>
-      <button class="term-icon-btn" type="button" data-action="clear-terminal" title="清屏">${icon('refresh')}</button>
-      <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="${open ? `收起终端（${TERM_MOD}J）` : `展开终端（${TERM_MOD}J）`}">
-        ${icon(open ? 'chevron-down' : 'chevron-up')}
+      ${
+        tabs.length
+          ? `<button class="term-icon-btn" type="button" data-action="clear-terminal" title="清屏（只清空终端显示，不结束会话）">${icon('eraser')}</button>`
+          : ''
+      }
+      <button class="term-icon-btn" type="button" data-action="toggle-terminal" title="收起终端（${TERM_MOD}J）">
+        ${icon('chevron-down')}
       </button>
     </div>
   </div>`;

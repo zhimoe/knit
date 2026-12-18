@@ -3,7 +3,7 @@
 import { api, isAbortError } from '../api';
 import type { DiffFile, FileEntry, Tab } from '../types';
 import { loadDraft, loadUi } from '../draft';
-import { renderLogBanner } from '../views/log';
+import { LOG_INITIAL_LIMIT, LOG_PAGE_SIZE, renderLogBanner } from '../views/log';
 import { visibleRepos } from '../views/sidebar';
 import { baseName, changeKey } from '../views/util';
 import {
@@ -43,6 +43,25 @@ const commitFilesCache = new Map<string, FileEntry[]>();
 const commitDiffCache = new Map<string, DiffFile>();
 const commitStatsInFlight = new Set<string>();
 const MAX_COMMIT_DIFF_CACHE = 96;
+
+let logRequestId = 0;
+
+const timeFilterSince = (): string | undefined => {
+  if (state.timeFilter === 'all') return undefined;
+  const span =
+    state.timeFilter === 'today'
+      ? 86_400_000
+      : state.timeFilter === 'week'
+        ? 7 * 86_400_000
+        : 30 * 86_400_000;
+  return new Date(Date.now() - span).toISOString();
+};
+
+export function resetLogScroll(): void {
+  state.logScrollTop = 0;
+  const list = document.getElementById('commitList');
+  if (list) list.scrollTop = 0;
+}
 
 const filesCacheKey = (repoPath: string, hash: string): string => `${repoPath}\u0000${hash}`;
 const diffCacheKey = (
@@ -150,6 +169,7 @@ export async function selectRepo(path: string): Promise<void> {
   state.logHasMore = false;
   state.logNextCursor = '';
   state.logLoadingMore = false;
+  state.logLoading = true;
   state.logScrollTop = 0;
   state.commitFiles = [];
   state.filesHash = '';
@@ -222,34 +242,48 @@ export async function selectRepo(path: string): Promise<void> {
   render();
 }
 
-export async function loadLog(): Promise<void> {
+export async function loadLog(limit = LOG_INITIAL_LIMIT): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
   const token = repoLoad.token;
+  const requestId = ++logRequestId;
+  if (state.commits.length === 0) state.logLoading = true;
   try {
-    const result = await api.log(repo.path, 200, {
+    const result = await api.log(repo.path, limit, {
       branch: !state.branchAll && repo.branch ? repo.branch : undefined,
       all: state.branchAll,
       filterPath: state.fileFilter ?? undefined,
       pickaxe: state.pickaxeQuery.trim() || undefined,
       pickaxeRegex: state.pickaxeRegex || undefined,
+      author: state.authorFilter || undefined,
+      since: timeFilterSince(),
+      query: state.filterQuery.trim() || undefined,
     });
-    if (token !== repoLoad.token) return;
+    if (token !== repoLoad.token || requestId !== logRequestId) return;
     state.commits = result.commits;
     state.logMs = result.ms;
     state.logHasMore = Boolean(result.hasMore);
     state.logNextCursor = result.nextCursor ?? '';
     state.logLoadingMore = false;
+    state.logLoading = false;
     state.commitIndex = Math.min(state.commitIndex, Math.max(0, result.commits.length - 1));
+    // Paint the commit list as soon as Log.list returns; loading the selected
+    // commit's files/diff is a second round-trip and must not block history.
+    if (state.tab === 'log') {
+      renderLogArea();
+      renderViewBar();
+    }
     await loadCommitFiles();
   } catch (error) {
-    if (token === repoLoad.token) {
+    if (token === repoLoad.token && requestId === logRequestId) {
       state.commits = [];
       state.logHasMore = false;
       state.logNextCursor = '';
       state.logLoadingMore = false;
+      state.logLoading = false;
       state.commitFiles = [];
       report(error);
+      if (state.tab === 'log') renderLogArea();
     }
   }
 }
@@ -258,10 +292,11 @@ export async function loadMoreLog(): Promise<void> {
   const repo = selectedRepo();
   if (!repo || !state.logHasMore || !state.logNextCursor || state.logLoadingMore) return;
   const token = repoLoad.token;
+  const requestId = logRequestId;
   state.logLoadingMore = true;
   refreshLogRowsOnly();
   try {
-    const result = await api.log(repo.path, 200, {
+    const result = await api.log(repo.path, LOG_PAGE_SIZE, {
       branch: !state.branchAll && repo.branch ? repo.branch : undefined,
       all: state.branchAll,
       filterPath: state.fileFilter ?? undefined,
@@ -269,8 +304,11 @@ export async function loadMoreLog(): Promise<void> {
       offset: state.commits.length,
       pickaxe: state.pickaxeQuery.trim() || undefined,
       pickaxeRegex: state.pickaxeRegex || undefined,
+      author: state.authorFilter || undefined,
+      since: timeFilterSince(),
+      query: state.filterQuery.trim() || undefined,
     });
-    if (token !== repoLoad.token) return;
+    if (token !== repoLoad.token || requestId !== logRequestId) return;
     const seen = new Set(state.commits.map((c) => c.hash));
     for (const commit of result.commits) {
       if (!seen.has(commit.hash)) state.commits.push(commit);
@@ -278,9 +316,9 @@ export async function loadMoreLog(): Promise<void> {
     state.logHasMore = Boolean(result.hasMore);
     state.logNextCursor = result.nextCursor ?? '';
   } catch (error) {
-    report(error);
+    if (token === repoLoad.token && requestId === logRequestId) report(error);
   } finally {
-    if (token === repoLoad.token) {
+    if (token === repoLoad.token && requestId === logRequestId) {
       state.logLoadingMore = false;
       renderLogArea();
     }
@@ -540,7 +578,10 @@ export async function refreshAfterWrite(reloadLog = true): Promise<void> {
   await loadChanges();
   if (reloadLog) {
     const keepHash = currentCommit()?.hash ?? '';
-    await loadLog();
+    // Keep roughly the same history depth after a write so a user who scrolled
+    // deep does not get snapped back to the newest page.
+    const reloadLimit = Math.min(200, Math.max(LOG_INITIAL_LIMIT, state.commits.length + 1));
+    await loadLog(reloadLimit);
     const list = visibleCommitList();
     const found = list.findIndex((commit) => commit.hash === keepHash);
     state.commitIndex = found >= 0 ? found : 0;
@@ -638,8 +679,8 @@ export async function rescan(): Promise<void> {
 
 // --- manually added roots ------------------------------------------------
 
-const normKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-const isSameOrUnder = (child: string, parent: string): boolean => {
+export const normKey = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export const isSameOrUnder = (child: string, parent: string): boolean => {
   const c = normKey(child);
   const p = normKey(parent);
   return c === p || c.startsWith(`${p}/`);

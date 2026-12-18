@@ -8,7 +8,8 @@ import { stagedFiles } from '../views/changes';
 import { hasConflictMarkers, type MergeChoice } from '../views/merge';
 import { renderCommandPalette, renderShelfStatPopover } from '../views/popover';
 import { visibleRepos } from '../views/sidebar';
-import { changeKey, filePaths } from '../views/util';
+import { basenameOf, icon } from '../views/icons';
+import { changeKey, esc, filePaths } from '../views/util';
 import { $, type AppState, currentCommit, currentCommitIndex, diffKey, lsSet, selectedRepo, state, visibleCommitList } from '../state';
 import { closePopover, showPopover, toast } from '../ui-feedback';
 import {
@@ -36,17 +37,20 @@ import {
   report,
 } from '../render';
 import {
+  addExtraRoot,
   closeFullDiff,
+  isSameOrUnder,
   loadChangeDiff,
   loadCommitFiles,
   loadLog,
   loadMoreLog,
   loadShelf,
+  normKey,
   openCommitDiff,
   openFullDiff,
   refreshAfterWrite,
-  removeExtraRoot,
   rescan,
+  resetLogScroll,
   selectRepo,
   stepDiffChange,
   stepDiffFile,
@@ -95,6 +99,7 @@ import {
 import {
   createWorktreeFromForm,
   openReflogModal,
+  openSettingsModal,
   openWorktreeInKnit,
   removeWorktreeAndSync,
   resetFromReflog,
@@ -127,6 +132,23 @@ const paintRepoCursor = (scroll = false): void => {
 
 const clearRepoCursor = (): void => {
   quickJumpRows().forEach((row) => row.classList.remove('kbdcursor'));
+};
+
+const syncSettingsGlobChips = (): void => {
+  const input = document.getElementById('setGlobs') as HTMLInputElement | null;
+  if (!input) return;
+  const active = new Set(
+    input.value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  document.querySelectorAll<HTMLElement>('[data-settings-glob]').forEach((chip) => {
+    const glob = chip.dataset.settingsGlob ?? '';
+    const on = active.has(glob);
+    chip.classList.toggle('primary', on);
+    chip.setAttribute('aria-pressed', String(on));
+  });
 };
 
 export function bindEvents(): void {
@@ -170,16 +192,15 @@ export function bindEvents(): void {
   });
   // Log scroll virtualization & infinite cursor pagination
   let logScrollRaf = 0;
+  let commitSearchTimer = 0;
   const commitList = $('#commitList');
   commitList.addEventListener('scroll', () => {
     state.logScrollTop = commitList.scrollTop;
     if (
       state.logHasMore &&
+      !state.logLoading &&
       !state.logLoadingMore &&
-      !state.filterQuery &&
-      !state.authorFilter &&
-      state.timeFilter === 'all' &&
-      commitList.scrollHeight - commitList.scrollTop - commitList.clientHeight < 140
+      commitList.scrollHeight - commitList.scrollTop - commitList.clientHeight < 240
     ) {
       void loadMoreLog();
     }
@@ -216,8 +237,16 @@ export function bindEvents(): void {
           item.classList.remove('active');
           if (show && !firstVisible && !item.disabled) firstVisible = item;
         }
+        list.querySelectorAll<HTMLElement>('[data-cmd-group]').forEach((group) => {
+          const anyVisible = Array.from(group.querySelectorAll<HTMLButtonElement>('[data-cmd]')).some((b) => !b.hidden);
+          group.style.display = anyVisible ? '' : 'none';
+        });
         if (firstVisible) firstVisible.classList.add('active');
       }
+      return;
+    }
+    if (target.id === 'setGlobs') {
+      syncSettingsGlobChips();
       return;
     }
     if (target.id === 'commitSearch') {
@@ -226,11 +255,16 @@ export function bindEvents(): void {
       state.compare = null;
       state.filesHash = '';
       renderLogArea();
-      void loadCommitFiles().then(() => {
-        const first = state.commitFiles[0];
-        if (first) void openCommitDiff(first);
-        else renderDetailsArea();
-      });
+      window.clearTimeout(commitSearchTimer);
+      commitSearchTimer = window.setTimeout(() => {
+        resetLogScroll();
+        void loadLog().then(() => {
+          const first = state.commitFiles[0];
+          if (first) void openCommitDiff(first);
+          else renderDetailsArea();
+          render();
+        });
+      }, 220);
       return;
     }
     if (target.id === 'msgBox') {
@@ -325,18 +359,6 @@ export function bindEvents(): void {
       if (file) void stageFilesBatch(filePaths(file), check.checked);
       return;
     }
-    if (target.id === 'selectAllChanges') {
-      const checked = (target as HTMLInputElement).checked;
-      const paths = Array.from(
-        new Set(
-          state.changes
-            .filter((f) => (checked ? f.group === 'unstaged' : f.group === 'staged'))
-            .flatMap((f) => filePaths(f)),
-        ),
-      );
-      if (paths.length) void stageFilesBatch(paths, checked);
-      return;
-    }
     const rbAct = target.closest<HTMLSelectElement>('[data-rb-action]');
     if (rbAct && state.rebase) {
       const idx = Number(rbAct.dataset.rbAction ?? -1);
@@ -375,6 +397,9 @@ export function bindEvents(): void {
   document.addEventListener('click', (event) => {
     const target = event.target as HTMLElement | null;
     if (!target) return;
+    document.querySelectorAll<HTMLDetailsElement>('details.row-more[open]').forEach((menu) => {
+      if (!menu.contains(target)) menu.removeAttribute('open');
+    });
 
     // Close popover if click outside popover & trigger
     if (state.popover && !target.closest('.popover') && !target.closest('[data-popover-trigger]')) {
@@ -399,33 +424,98 @@ export function bindEvents(): void {
       return;
     }
 
-    // Root modal
-    if (target.closest('#applyRootBtn')) {
-      const rootInput = document.getElementById('rootInput') as HTMLInputElement | null;
-      const newRoot = rootInput?.value.trim();
-      closeModal();
-      if (newRoot && state.host && newRoot !== state.host.root) {
-        void api
-          .setRoot(newRoot)
-          .then((res) => {
-            if (state.host) state.host.root = res.root;
-            return rescan();
-          })
-          .catch(report);
-      } else {
-        void rescan();
-      }
+    // Settings modal workspace controls (staged in the DOM until Save)
+    const globBtn = target.closest<HTMLElement>('[data-settings-glob]');
+    if (globBtn) {
+      const input = document.getElementById('setGlobs') as HTMLInputElement | null;
+      if (!input) return;
+      const glob = globBtn.dataset.settingsGlob ?? '';
+      const list = input.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const at = list.indexOf(glob);
+      if (at >= 0) list.splice(at, 1);
+      else list.push(glob);
+      input.value = list.join(', ');
+      syncSettingsGlobChips();
       return;
     }
-    const globBtn = target.closest<HTMLElement>('[data-toggle-glob]');
-    if (globBtn && state.host) {
-      const glob = globBtn.dataset.toggleGlob ?? '';
-      const set = new Set(state.host.excludeGlobs);
-      if (set.has(glob)) set.delete(glob);
-      else set.add(glob);
-      state.host.excludeGlobs = Array.from(set);
-      void api.setExclusions(state.host.excludeGlobs, state.excluded).catch(report);
-      renderModal();
+    if (target.closest('#setAddExtraRoot')) {
+      void (async () => {
+        let picked = '';
+        try {
+          picked = await api.pickExtraRoot();
+        } catch (error) {
+          report(error);
+          return;
+        }
+        if (!picked) return;
+        const list = document.getElementById('setExtraRootsList');
+        if (!list) return;
+        const rootInput = (document.getElementById('setRoot') as HTMLInputElement | null)?.value.trim() ?? '';
+        const key = normKey(picked);
+        if (rootInput && normKey(rootInput) === key) {
+          toast('该目录已是工作区根目录');
+          return;
+        }
+        const existing = Array.from(list.querySelectorAll<HTMLElement>('[data-extra-root-path]')).map(
+          (el) => el.dataset.extraRootPath ?? '',
+        );
+        if (existing.some((item) => normKey(item) === key)) {
+          toast('该目录已添加');
+          return;
+        }
+        document.querySelectorAll<HTMLElement>('#setExcludedList [data-excluded-repo-path]').forEach((el) => {
+          if (isSameOrUnder(el.dataset.excludedRepoPath ?? '', picked)) el.remove();
+        });
+        list.insertAdjacentHTML(
+          'beforeend',
+          `<span class="exclude-chip" data-extra-root-path="${esc(picked)}" title="${esc(picked)}">${esc(
+            basenameOf(picked),
+          )}<button type="button" data-settings-extra-remove="${esc(picked)}" title="移除 ${esc(picked)}">${icon(
+            'x',
+          )}</button></span>`,
+        );
+        const counts = document.getElementById('setExtraRootCount');
+        if (counts) counts.textContent = String(list.querySelectorAll('[data-extra-root-path]').length);
+        const exCounts = document.getElementById('setExcludedCount');
+        const exList = document.getElementById('setExcludedList');
+        if (exCounts && exList) exCounts.textContent = String(exList.querySelectorAll('[data-excluded-repo-path]').length);
+      })();
+      return;
+    }
+    const settingsExtraRemove = target.closest<HTMLElement>('[data-settings-extra-remove]');
+    if (settingsExtraRemove?.dataset.settingsExtraRemove) {
+      const chip = settingsExtraRemove.closest<HTMLElement>('[data-extra-root-path]');
+      chip?.remove();
+      const list = document.getElementById('setExtraRootsList');
+      const counts = document.getElementById('setExtraRootCount');
+      if (counts && list) counts.textContent = String(list.querySelectorAll('[data-extra-root-path]').length);
+      return;
+    }
+    const settingsExcludedRestore = target.closest<HTMLElement>('[data-settings-excluded-restore]');
+    if (settingsExcludedRestore?.dataset.settingsExcludedRestore) {
+      settingsExcludedRestore.closest<HTMLElement>('[data-excluded-repo-path]')?.remove();
+      const exCounts = document.getElementById('setExcludedCount');
+      const exList = document.getElementById('setExcludedList');
+      if (exCounts && exList) exCounts.textContent = String(exList.querySelectorAll('[data-excluded-repo-path]').length);
+      return;
+    }
+    const moreFilterBtn = target.closest<HTMLElement>('[data-more-filter]');
+    if (moreFilterBtn?.dataset.moreFilter) {
+      const anchor =
+        document.querySelector<HTMLElement>('[data-pop="morefilters"]') ?? (moreFilterBtn as HTMLElement);
+      openFilterPopover(moreFilterBtn.dataset.moreFilter, anchor);
+      return;
+    }
+    const sideMenu = target.closest<HTMLElement>('[data-sidemenu]');
+    if (sideMenu?.dataset.sidemenu) {
+      const item = sideMenu.dataset.sidemenu;
+      closePopover();
+      if (item === 'rescan') void rescan();
+      else if (item === 'add-root') void addExtraRoot();
+      else if (item === 'root-settings') openSettingsModal(true);
       return;
     }
 
@@ -484,7 +574,16 @@ export function bindEvents(): void {
     if (bmTab?.dataset.bmTab && state.branchModal) {
       state.branchModal.tab = bmTab.dataset.bmTab as BranchModalTab;
       state.branchModal.editingRemote = null;
+      state.branchModal.showCreate = false;
       renderModal();
+      return;
+    }
+    if (target.closest('#bmToggleCreate') && state.branchModal) {
+      state.branchModal.showCreate = !state.branchModal.showCreate;
+      renderModal();
+      if (state.branchModal.showCreate) {
+        (document.getElementById('bmNewName') as HTMLInputElement | null)?.focus();
+      }
       return;
     }
     const bmOp = target.closest<HTMLElement>('[data-bm-op]');
@@ -540,13 +639,6 @@ export function bindEvents(): void {
       return;
     }
 
-    // Manually added roots (root modal)
-    const extraRootRemove = target.closest<HTMLElement>('[data-extra-root-remove]');
-    if (extraRootRemove?.dataset.extraRootRemove) {
-      void removeExtraRoot(extraRootRemove.dataset.extraRootRemove);
-      return;
-    }
-
     // Settings modal
     if (target.closest('#saveSettingsBtn')) {
       void saveSettingsFromModal();
@@ -554,6 +646,15 @@ export function bindEvents(): void {
     }
 
     // Reflog modal
+    const rfSelect = target.closest<HTMLElement>('[data-rf-select]');
+    if (rfSelect && state.reflog) {
+      const idx = Number(rfSelect.dataset.rfSelect ?? 0);
+      if (idx >= 0 && idx < state.reflog.entries.length) {
+        state.reflog.selected = idx;
+        renderModal();
+      }
+      return;
+    }
     if (target.closest('#rfRefreshBtn')) {
       void openReflogModal();
       return;
@@ -588,6 +689,7 @@ export function bindEvents(): void {
       state.pickaxeRegex = Boolean(reBox?.checked);
       state.commitIndex = 0;
       closePopover();
+      resetLogScroll();
       void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
@@ -600,6 +702,7 @@ export function bindEvents(): void {
       state.pickaxeRegex = false;
       state.commitIndex = 0;
       closePopover();
+      resetLogScroll();
       void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
@@ -731,6 +834,7 @@ export function bindEvents(): void {
       state.branchAll = branchAllBtn.dataset.branchall === '1';
       closePopover();
       state.commitIndex = 0;
+      resetLogScroll();
       void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
@@ -745,9 +849,11 @@ export function bindEvents(): void {
       state.compare = null;
       state.filesHash = '';
       closePopover();
-      void loadCommitFiles().then(() => {
+      resetLogScroll();
+      void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
+        else renderDetailsArea();
         render();
       });
       return;
@@ -759,9 +865,11 @@ export function bindEvents(): void {
       state.compare = null;
       state.filesHash = '';
       closePopover();
-      void loadCommitFiles().then(() => {
+      resetLogScroll();
+      void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
+        else renderDetailsArea();
         render();
       });
       return;
@@ -771,6 +879,7 @@ export function bindEvents(): void {
       state.fileFilter = fpBtn.dataset.filterpath || null;
       state.commitIndex = 0;
       closePopover();
+      resetLogScroll();
       void loadLog().then(() => {
         const first = state.commitFiles[0];
         if (first) void openCommitDiff(first);
@@ -831,7 +940,16 @@ export function bindEvents(): void {
       state.excluded = state.excluded.filter((x) => x !== p);
       if (state.host) void api.setExclusions(state.host.excludeGlobs, state.excluded).catch(report);
       renderSidebarOnly();
-      if (state.modal?.kind === 'root') renderModal();
+      return;
+    }
+    const repoMenuBtn = target.closest<HTMLElement>('[data-repo-menu]');
+    if (repoMenuBtn?.dataset.repoMenu) {
+      event.stopPropagation();
+      const repo = state.repos.find((r) => r.path === repoMenuBtn.dataset.repoMenu);
+      if (repo) {
+        const rect = repoMenuBtn.getBoundingClientRect();
+        openRepoContextMenu(repo, Math.round(rect.right), Math.round(rect.bottom + 4));
+      }
       return;
     }
     const repoFilterBtn = target.closest<HTMLElement>('[data-repofilter]');
@@ -941,6 +1059,7 @@ export function bindEvents(): void {
       if (file) {
         state.fileFilter = file.path;
         state.commitIndex = 0;
+        resetLogScroll();
         void loadLog().then(() => {
           const first = state.commitFiles[0];
           if (first) void openCommitDiff(first);
@@ -1287,6 +1406,14 @@ export function bindEvents(): void {
       return;
     }
 
+    if (meta && event.key.toLowerCase() === 'f' && state.tab === 'log' && !state.modal && !state.fullDiff) {
+      event.preventDefault();
+      const input = document.getElementById('commitSearch') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+      return;
+    }
+
     if (meta && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       const anchor = document.getElementById('cmdPaletteBtn') ?? document.getElementById('cmdSearch');
@@ -1348,12 +1475,6 @@ export function bindEvents(): void {
     if (event.key === 'Enter' && target?.id === 'pickaxeInput') {
       event.preventDefault();
       document.getElementById('pickaxeApplyBtn')?.click();
-      return;
-    }
-
-    if (event.key === 'Enter' && target?.id === 'rootInput') {
-      event.preventDefault();
-      document.getElementById('applyRootBtn')?.click();
       return;
     }
 

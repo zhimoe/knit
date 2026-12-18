@@ -18,24 +18,37 @@ import { refreshAfterWrite, rescan, selectRepo, switchTab } from './loader';
 
 // --- settings, reflog, clone/init modals ----------------------------------
 
-export function openSettingsModal(): void {
+export function openSettingsModal(focusWorkspace = false): void {
   if (!state.host) return;
   closePopover();
   state.modal = { kind: 'settings', saving: false };
   renderModal();
+  if (focusWorkspace) {
+    document.getElementById('settingsWorkspace')?.scrollIntoView({ block: 'start' });
+    (document.getElementById('setRoot') as HTMLInputElement | null)?.focus();
+  }
 }
 
 export async function saveSettingsFromModal(): Promise<void> {
-  if (!state.host) return;
-  const prevRoot = state.host.root;
-  const prevDepth = state.host.scanDepth;
-  const prevGlobs = state.host.excludeGlobs;
+  const host = state.host;
+  if (!host) return;
+  const prevRoot = host.root;
+  const prevDepth = host.scanDepth;
+  const prevGlobs = host.excludeGlobs;
+  const prevExtraRoots = host.extraRoots ?? [];
+  const prevExcluded = state.excluded;
   const root = (document.getElementById('setRoot') as HTMLInputElement | null)?.value.trim() || prevRoot;
-  const depthRaw = Number((document.getElementById('setDepth') as HTMLInputElement | null)?.value ?? state.host.scanDepth);
-  const scanDepth = Math.max(1, Math.min(8, Number.isFinite(depthRaw) ? depthRaw : state.host.scanDepth));
+  const depthRaw = Number((document.getElementById('setDepth') as HTMLInputElement | null)?.value ?? host.scanDepth);
+  const scanDepth = Math.max(1, Math.min(8, Number.isFinite(depthRaw) ? depthRaw : host.scanDepth));
   const excludeGlobs = ((document.getElementById('setGlobs') as HTMLInputElement | null)?.value ?? '')
     .split(',')
     .map((s) => s.trim())
+    .filter(Boolean);
+  const extraRoots = Array.from(document.querySelectorAll<HTMLElement>('#setExtraRootsList [data-extra-root-path]'))
+    .map((el) => el.dataset.extraRootPath ?? '')
+    .filter(Boolean);
+  const excludedRepos = Array.from(document.querySelectorAll<HTMLElement>('#setExcludedList [data-excluded-repo-path]'))
+    .map((el) => el.dataset.excludedRepoPath ?? '')
     .filter(Boolean);
   const protectedBranches = ((document.getElementById('setProtected') as HTMLInputElement | null)?.value ?? '')
     .split(',')
@@ -57,10 +70,15 @@ export async function saveSettingsFromModal(): Promise<void> {
   const allowNoVerify = Boolean((document.getElementById('setAllowNoVerify') as HTMLInputElement | null)?.checked);
 
   state.modal = { kind: 'settings', saving: true };
-  renderModal();
+  const saveBtn = document.getElementById('saveSettingsBtn') as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = '保存中…';
+  }
   try {
     const res = await api.saveSettings({
       root,
+      extraRoots,
       scanDepth,
       excludeGlobs,
       diffMode,
@@ -70,36 +88,47 @@ export async function saveSettingsFromModal(): Promise<void> {
       confirmDangerous,
       allowNoVerify,
     });
-    if (res.state) {
-      state.host = res.state;
-    } else if (state.host) {
-      state.host = {
-        ...state.host,
-        root,
-        scanDepth,
-        excludeGlobs,
-        diffMode,
-        editor: { command: editorCmd, args: editorArgs },
-        terminal: { shell: termShell, args: termArgs },
-        protectedBranches,
-        confirmDangerous,
-        allowNoVerify,
-      };
-    }
+    if (!res.ok) throw new Error(res.error || '保存设置失败');
+    const exclRes = await api.setExclusions(excludeGlobs, excludedRepos);
+    if (!exclRes.ok) throw new Error(exclRes.error || '保存排除仓库设置失败');
+    const nextHost = res.state ?? {
+      ...host,
+      root,
+      extraRoots,
+      scanDepth,
+      excludeGlobs,
+      diffMode,
+      editor: { command: editorCmd, args: editorArgs },
+      terminal: { shell: termShell, args: termArgs },
+      protectedBranches,
+      confirmDangerous,
+      allowNoVerify,
+    };
+    state.host = { ...nextHost, extraRoots, excludeRepos: excludedRepos };
+    state.excluded = excludedRepos;
     if (!allowNoVerify) state.noVerify = false;
     state.diffMode = diffMode;
     applyTheme(theme);
     closeModal();
     toast('设置已保存', 'success');
-    const globsChanged = excludeGlobs.join('\u0000') !== prevGlobs.join('\u0000');
-    if (root !== prevRoot || scanDepth !== prevDepth || globsChanged) {
+    const joined = (list: string[]): string => list.join('\u0000');
+    const workspaceChanged =
+      root !== prevRoot ||
+      scanDepth !== prevDepth ||
+      joined(excludeGlobs) !== joined(prevGlobs) ||
+      joined(extraRoots) !== joined(prevExtraRoots) ||
+      joined(excludedRepos) !== joined(prevExcluded);
+    if (workspaceChanged) {
       await rescan();
     } else {
       render();
     }
   } catch (error) {
     state.modal = { kind: 'settings', saving: false };
-    renderModal();
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = '保存设置';
+    }
     report(error);
   }
 }
@@ -108,13 +137,13 @@ export async function openReflogModal(): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
   closePopover();
-  state.reflog = { entries: [], loading: true, busy: false };
+  state.reflog = { entries: [], loading: true, busy: false, selected: 0 };
   state.modal = { kind: 'reflog' };
   renderModal();
   try {
     const res = await api.reflog(repo.path, 100);
     if (!state.reflog) return;
-    state.reflog = { entries: res.entries, loading: false, busy: false };
+    state.reflog = { entries: res.entries, loading: false, busy: false, selected: 0 };
     renderModal();
   } catch (error) {
     closeModal();

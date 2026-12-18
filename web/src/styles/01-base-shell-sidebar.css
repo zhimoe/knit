@@ -247,7 +247,7 @@ button:focus-visible,
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 252px minmax(400px, 1fr) 5px var(--details-w, clamp(440px, 42vw, 660px));
+  grid-template-columns: 252px minmax(400px, 1fr) 5px var(--details-w, clamp(460px, 46vw, 760px));
 }
 .pane-splitter {
   width: 5px;
@@ -533,7 +533,7 @@ body.resizing-h .repo-row { cursor: col-resize; }
   min-width: 0;
   overflow: hidden;
 }
-.log-title-row { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-height: 36px; }
+.log-title-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-height: 36px; }
 .branch-pill {
   height: 18px;
   max-width: 160px;

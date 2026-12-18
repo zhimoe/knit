@@ -370,27 +370,29 @@ export function renderDiffBlock(options: DiffBlockOptions): string {
             </span>`
           : ''
       }
-      <button class="diff-tool-btn${options.ignoreWhitespace ? ' active' : ''}" type="button" data-act="ignorews" title="忽略空白变化">空白</button>
-      ${
-        path && !file?.untracked
-          ? `<button class="diff-tool-btn" type="button" data-act="blame" title="查看逐行 Blame">Blame</button>`
-          : ''
-      }
-      ${
-        path
-          ? `<button class="diff-tool-btn" type="button" data-act="locate" title="在外部编辑器打开">打开</button>`
-          : ''
-      }
+      <span class="diff-secondary">
+        <button class="diff-tool-btn toggle${options.ignoreWhitespace ? ' active' : ''}" type="button" data-act="ignorews" aria-pressed="${
+          options.ignoreWhitespace
+        }" title="${options.ignoreWhitespace ? '已忽略空白变化（点击恢复显示）' : '忽略空白变化'}">忽略空白</button>
+        ${
+          path && !file?.untracked
+            ? `<button class="diff-tool-btn" type="button" data-act="blame" title="查看逐行 Blame（谁改的、何时改的）">Blame</button>`
+            : ''
+        }
+        ${
+          path
+            ? `<button class="diff-tool-btn" type="button" data-act="locate" title="在外部编辑器打开">打开</button>`
+            : ''
+        }
+      </span>
+      <span class="diff-hint" title="Alt+↑/↓ 可在变更块之间跳转">${
+        options.stageGroup ? '点行号选行 · Shift 连选 · Alt+↑↓ 跳转' : 'Alt+↑↓ 跳转变更'
+      }</span>
       <span class="diff-mode-seg" role="group" aria-label="Diff 视图">
         <button class="diff-mode-btn ${mode === 'split' ? 'active' : ''}" type="button" data-diffmode="split" title="并排 diff">${icon('split')}</button>
         <button class="diff-mode-btn ${mode === 'unified' ? 'active' : ''}" type="button" data-diffmode="unified" title="统一 diff">${icon('unified')}</button>
       </span>
       ${fileCount > 0 && fileIndex >= 0 ? `<span class="diff-index">${fileIndex + 1} / ${fileCount}</span>` : ''}
-      ${
-        path
-          ? `<button class="diff-nav diff-expand" type="button" data-action="expand-diff" title="全页面查看 diff（双击文件也可）">${icon('expand')}</button>`
-          : ''
-      }
     </div>`;
 
   return toolbar + renderDiffBodyOnly(options);

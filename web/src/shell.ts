@@ -50,6 +50,8 @@ export const shellHtml = `
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.8 12h16.4M12 3.5a12.5 12.5 0 0 1 0 17M12 3.5a12.5 12.5 0 0 0 0 17"/></symbol>
     <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m20.5 15.5-5-5L6 19.5"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m4.5 14.5 7-7a2 2 0 0 1 2.8 0l5.2 5.2a2 2 0 0 1 0 2.8l-3.2 3.2H8.5l-4-4.2Z"/><path d="M9 8l7.5 7.5M11.5 19h8"/></symbol>
   </svg>
 
   <div class="app" id="app">
@@ -84,37 +86,39 @@ export const shellHtml = `
         <span class="brand-name">Knit</span>
         <span class="brand-sub">Git 工作台</span>
       </div>
-      <button class="cmdbar" id="cmdSearch" type="button" data-action="open-commands" data-popover-trigger title="命令面板（${shortcut('K')}）：Rebase / Reset / Force Push / Worktree">
+      <button class="cmdbar" id="cmdSearch" type="button" data-action="open-commands" data-popover-trigger title="命令面板（${shortcut('K')}）：常用操作 / 工作区 / 历史与恢复 / 危险操作">
         <svg class="ic"><use href="#i-command"></use></svg>
-        <span class="cmdbar-text">命令面板…</span>
+        <span class="cmdbar-text">命令</span>
         <kbd>${shortcut('K')}</kbd>
       </button>
       <div class="top-right">
-        <span class="top-repo empty" id="topRepo" title="尚未选择仓库">
-          <span class="lang-square top-repo-lang" id="topRepoIcon">—</span>
-          <span class="top-repo-text">
-            <span class="top-repo-label">当前仓库</span>
-            <span class="top-repo-name" id="topRepoName">未选择</span>
+        <div class="top-repo-group" id="topRepoGroup" role="group" aria-label="当前仓库及其操作（仅作用于所选仓库）"
+          title="以下按钮仅作用于当前仓库">
+          <span class="top-repo empty" id="topRepo" title="尚未选择仓库">
+            <span class="lang-square top-repo-lang" id="topRepoIcon">—</span>
+            <span class="top-repo-text">
+              <span class="top-repo-label">当前仓库</span>
+              <span class="top-repo-name" id="topRepoName">未选择</span>
+            </span>
           </span>
-        </span>
-        <span class="top-sep" aria-hidden="true"></span>
-        <button class="top-chip" id="fetchBtn" type="button" data-action="branch-fetch" title="Fetch 当前仓库的全部远端（git fetch --all --prune）" disabled>
-          <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch</span>
-        </button>
-        <button class="top-chip" id="pullBtn" type="button" data-action="branch-pull" title="Pull 当前仓库的当前分支（git pull）" disabled>
-          <svg class="ic"><use href="#i-arrow-down"></use></svg><span>Pull</span>
-          <span class="top-chip-badge behind" id="pullBadge" hidden></span>
-        </button>
-        <button class="top-chip" id="pushBtn" type="button" data-action="branch-push" title="Push 当前仓库的当前分支（git push）" disabled>
-          <svg class="ic"><use href="#i-arrow-up"></use></svg><span>Push</span>
-          <span class="top-chip-badge ahead" id="pushBadge" hidden></span>
-        </button>
-        <button class="top-chip" id="branchMgrBtn" type="button" data-action="open-branches" title="管理当前仓库的分支 / Tags / Remotes" disabled>
-          <svg class="ic"><use href="#i-branch"></use></svg><span>分支</span>
-        </button>
-        <button class="top-icon" id="themeToggleBtn" type="button" data-action="toggle-theme" title="切换浅色 / 深色主题" aria-label="切换浅色 / 深色主题">
-          <svg class="ic"><use href="#i-moon"></use></svg>
-        </button>
+          <span class="top-repo-sep" aria-hidden="true"></span>
+          <div class="top-repo-actions">
+            <button class="top-chip" id="fetchBtn" type="button" data-action="branch-fetch" title="Fetch 当前仓库的全部远端（git fetch --all --prune）" disabled>
+              <svg class="ic"><use href="#i-refresh"></use></svg><span>Fetch</span>
+            </button>
+            <button class="top-chip" id="pullBtn" type="button" data-action="branch-pull" title="Pull 当前仓库的当前分支（git pull）" disabled>
+              <svg class="ic"><use href="#i-arrow-down"></use></svg><span>Pull</span>
+              <span class="top-chip-badge behind" id="pullBadge" hidden></span>
+            </button>
+            <button class="top-chip" id="pushBtn" type="button" data-action="branch-push" title="Push 当前仓库的当前分支（git push）" disabled>
+              <svg class="ic"><use href="#i-arrow-up"></use></svg><span>Push</span>
+              <span class="top-chip-badge ahead" id="pushBadge" hidden></span>
+            </button>
+            <button class="top-chip" id="branchMgrBtn" type="button" data-action="open-branches" title="管理当前仓库的分支 / 标签 / 远端" disabled>
+              <svg class="ic"><use href="#i-branch"></use></svg><span>分支</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -124,22 +128,18 @@ export const shellHtml = `
           <div class="sidebar-head-top">
             <div class="eyebrow">工作区</div>
             <div class="sidebar-head-actions">
-              <button class="sidebar-add-btn icon-only" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部仓库：对所有已启用仓库执行 git fetch --all --prune" aria-label="Fetch 全部仓库">
-                <svg class="ic"><use href="#i-refresh"></use></svg>
+              <button class="sidebar-add-btn labeled" id="fetchAllBtn" type="button" data-action="fetch-all-repos" title="Fetch 全部仓库：对所有已启用仓库执行 git fetch --all --prune" aria-label="Fetch 全部仓库">
+                <svg class="ic"><use href="#i-refresh"></use></svg><span>全部</span>
               </button>
-              <button class="sidebar-add-btn icon-only" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库" aria-label="克隆/新建仓库">
-                <svg class="ic"><use href="#i-plus"></use></svg>
+              <button class="sidebar-add-btn labeled" id="newRepoBtn" type="button" data-action="open-new-repo" title="克隆远端仓库或初始化新 Git 仓库" aria-label="克隆/新建仓库">
+                <svg class="ic"><use href="#i-plus"></use></svg><span>新建</span>
               </button>
-              <span class="sidebar-head-sep" aria-hidden="true"></span>
-              <button class="sidebar-add-btn icon-only" id="rescanBtn" type="button" data-action="rescan" title="重新扫描根目录，更新仓库列表" aria-label="重新扫描根目录">
-                <svg class="ic"><use href="#i-folder-search"></use></svg>
-              </button>
-              <button class="sidebar-add-btn icon-only" id="addRootBtn" type="button" data-action="add-root" title="添加本地目录或已有仓库（补扫主根目录之外/更深层的仓库）" aria-label="添加本地目录或已有仓库">
-                <svg class="ic"><use href="#i-folder-plus"></use></svg>
+              <button class="sidebar-add-btn labeled" id="sidebarMoreBtn" type="button" data-pop="sidebar-more" data-popover-trigger="1" title="更多工作区操作：重扫 / 添加目录 / 根目录设置" aria-label="更多工作区操作">
+                <svg class="ic"><use href="#i-more"></use></svg><span>更多</span>
               </button>
             </div>
           </div>
-          <button class="root-row" type="button" data-action="change-root" title="更换根目录与排除规则">
+          <button class="root-row" type="button" data-action="change-root" title="打开设置中的工作区根目录与扫描规则">
             <span class="root-icon"><svg class="ic"><use href="#i-folder"></use></svg></span>
             <span class="root-text">
               <span class="root-name"><span id="rootName">…</span><svg class="ic chev"><use href="#i-chevron-down"></use></svg></span>
@@ -161,6 +161,9 @@ export const shellHtml = `
           <button class="top-icon" id="settingsBtn" type="button" data-action="open-settings" title="应用设置" aria-label="应用设置">
             <svg class="ic"><use href="#i-gear"></use></svg>
           </button>
+          <button class="top-icon" id="themeToggleBtn" type="button" data-action="toggle-theme" title="切换浅色 / 深色主题" aria-label="切换浅色 / 深色主题">
+            <svg class="ic"><use href="#i-moon"></use></svg>
+          </button>
           <div id="sidebarFoot" class="sidebar-summary"></div>
         </div>
       </aside>
@@ -172,11 +175,10 @@ export const shellHtml = `
             title="收起工作区" aria-label="收起工作区">
             <svg class="ic"><use href="#i-sidebar"></use></svg>
           </button>
-          <button class="project-chip" id="projectChip" type="button" data-action="open-branches"
-            title="点击打开分支管理（切换 / 新建 / 合并 / 删除）">
-            <span class="lang-square project-lang" id="tabProjectIcon">—</span>
-            <span class="project-chip-name" id="tabProjectName">knit</span>
+          <button class="project-chip branch-switch" id="projectChip" type="button" data-action="open-branches"
+            title="当前分支 · 点击管理分支 / 标签 / 远端">
             <span class="branch-pill compact" id="tabProjectBranch"><svg class="ic"><use href="#i-branch"></use></svg><span>main</span></span>
+            <svg class="ic chev"><use href="#i-chevron-down"></use></svg>
           </button>
           <span class="tabbar-divider"></span>
           <div class="view-tabs" role="tablist" aria-label="主视图">
@@ -208,18 +210,17 @@ export const shellHtml = `
                 <div class="log-tools">
                   <label class="mini-search">
                     <svg class="ic"><use href="#i-search"></use></svg>
-                    <input id="commitSearch" type="text" placeholder="筛选提交" autocomplete="off" spellcheck="false" aria-label="筛选提交">
+                    <input id="commitSearch" type="text" placeholder="搜索提交信息" autocomplete="off" spellcheck="false" aria-label="搜索提交信息（标题 / 正文）">
+                    <kbd class="search-kbd">${shortcut('F')}</kbd>
                     <button class="field-clear" id="commitSearchClear" type="button" data-action="clear-commit-search" title="清除筛选" hidden>
                       <svg class="ic"><use href="#i-x"></use></svg>
                     </button>
                   </label>
-                  <button class="tool-pill" type="button" data-action="open-reflog" title="查看 Reflog 历史与安全撤销">
-                    <svg class="ic"><use href="#i-undo"></use></svg><span>Reflog</span>
-                  </button>
-                  <button class="tool-pill" type="button" data-action="open-worktrees" title="Worktree / Hand 管理">
-                    <svg class="ic"><use href="#i-plus"></use></svg><span>worktree</span>
-                  </button>
                 </div>
+                <span class="spacer"></span>
+                <button class="tool-pill" type="button" data-pop="tools" data-popover-trigger="1" title="仓库工具：Reflog 历史 / Worktree 管理">
+                  <svg class="ic"><use href="#i-layers"></use></svg><span>工具</span><svg class="ic chev"><use href="#i-chevron-down"></use></svg>
+                </button>
               </div>
               <div class="log-filters" id="logFilters"></div>
               <div id="logBanner"></div>

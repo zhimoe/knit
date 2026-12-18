@@ -290,5 +290,27 @@ window.nimi = {
 };
 </script>
 <script defer src="../dist/main.js"></script>
+<script defer>
+// Optional screenshot routes beyond #changes / #merge / #branches.
+window.addEventListener('load', () => {
+  const h = location.hash.slice(1);
+  const click = (sel) => document.querySelector(sel)?.click();
+  setTimeout(() => {
+    if (h === 'shelf') click('[data-view="shelf"]');
+    else if (h === 'console') click('[data-view="console"]');
+    else if (h === 'settings') click('#settingsBtn');
+    else if (h === 'reflog') {
+      click('[data-pop="tools"]');
+      setTimeout(() => click('[data-cmd="reflog"]'), 80);
+    } else if (h === 'worktree') {
+      click('[data-pop="tools"]');
+      setTimeout(() => click('[data-cmd="worktree"]'), 80);
+    } else if (h === 'rebase') {
+      click('#cmdSearch');
+      setTimeout(() => click('[data-cmd="rebase"]'), 80);
+    } else if (h === 'palette') click('#cmdSearch');
+  }, 300);
+});
+</script>
 </body>
 </html>

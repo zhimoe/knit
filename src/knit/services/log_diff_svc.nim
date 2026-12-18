@@ -68,6 +68,9 @@ proc logWork(args: string, context: IpcCallContext): string =
       let pickaxe = optStr(node, "pickaxe")
       let pickaxeRegex = optBool(node, "pickaxeRegex")
       let offset = optInt(node, "offset", -1)
+      let author = optStr(node, "author")
+      let since = optStr(node, "since")
+      let query = optStr(node, "query")
       if context.isCancelled:
         return errEnvelope("timeout", "已取消")
       let stamp = repoStateFingerprint(path)
@@ -76,14 +79,14 @@ proc logWork(args: string, context: IpcCallContext): string =
           "log\0" & path & "\0" & stamp.fp & "\0" & $limit & "\0" &
             branch & "\0" & bit(allBranches) & "\0" & filterPath & "\0" &
             cursor & "\0" & pickaxe & "\0" & bit(pickaxeRegex) & "\0" &
-            $offset
+            $offset & "\0" & author & "\0" & since & "\0" & query
         else: ""
       var cached = ""
       if cacheKey.len > 0 and responseCacheGet(cacheKey, cached):
         return cached
       let started = getMonoTime()
       let page = logPage(path, limit, branch, allBranches, filterPath, cursor,
-                         pickaxe, pickaxeRegex, offset)
+                         pickaxe, pickaxeRegex, offset, author, since, query)
       var data = newJObject()
       data["commits"] = toJson(page.commits)
       data["hasMore"] = %page.hasMore

@@ -15,6 +15,7 @@ export interface BranchModalOptions {
   filter: string;
   editingRemote: string | null;
   editingBranch?: string | null;
+  showCreate?: boolean;
 }
 
 export function renderBranchModal(opts: BranchModalOptions): string {
@@ -29,6 +30,7 @@ export function renderBranchModal(opts: BranchModalOptions): string {
     filter,
     editingRemote,
     editingBranch = null,
+    showCreate = false,
   } = opts;
   const current = repo.branch ?? '';
   const needle = filter.trim().toLowerCase();
@@ -81,25 +83,42 @@ export function renderBranchModal(opts: BranchModalOptions): string {
                 ${
                   isCurrent
                     ? ''
-                    : `<button class="btn" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''}>切换</button>
-                       <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="合并 ${esc(
-                         ref.name,
-                       )} 到 ${esc(current || 'HEAD')}">合并</button>
-                       <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="将 ${esc(
-                         current || 'HEAD',
-                       )} 变基到 ${esc(ref.name)}（git rebase）">Rebase</button>`
+                    : `<button class="btn primary" type="button" data-bm-checkout="${esc(ref.name)}" ${
+                        busy ? 'disabled' : ''
+                      } title="切换到该分支">切换</button>`
                 }
                 ${
-                  isProtected
+                  isCurrent && isProtected
                     ? ''
-                    : `<button class="btn" type="button" data-bm-rename="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="重命名本地分支">${icon('edit')}</button>`
-                }
-                ${
-                  isCurrent
-                    ? ''
-                    : `<button class="btn danger" type="button" data-bm-delete="${esc(ref.name)}" ${
-                        busy || isProtected ? 'disabled' : ''
-                      } title="${isProtected ? '受保护分支不可删除' : '删除本地分支'}">${icon('trash')}</button>`
+                    : `<details class="row-more">
+                        <summary class="btn bm-more-btn" title="更多分支操作">${icon('more')}</summary>
+                        <div class="row-more-menu">
+                          ${
+                            isCurrent
+                              ? ''
+                              : `<button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${
+                                  busy ? 'disabled' : ''
+                                } title="合并 ${esc(ref.name)} 到 ${esc(current || 'HEAD')}">${icon('merge')} 合并到当前分支</button>
+                                 <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${
+                                   busy ? 'disabled' : ''
+                                 } title="将 ${esc(current || 'HEAD')} 变基到 ${esc(ref.name)}（git rebase）">${icon('branch')} 变基到该分支</button>`
+                          }
+                          ${
+                            isProtected
+                              ? ''
+                              : `<button class="btn" type="button" data-bm-rename="${esc(ref.name)}" ${
+                                  busy ? 'disabled' : ''
+                                } title="重命名本地分支">${icon('edit')} 重命名</button>`
+                          }
+                          ${
+                            isCurrent
+                              ? ''
+                              : `<button class="btn danger" type="button" data-bm-delete="${esc(ref.name)}" ${
+                                  busy || isProtected ? 'disabled' : ''
+                                } title="${isProtected ? '受保护分支不可删除' : '删除本地分支'}">${icon('trash')} 删除分支</button>`
+                          }
+                        </div>
+                      </details>`
                 }
               </div>`
         }
@@ -117,12 +136,19 @@ export function renderBranchModal(opts: BranchModalOptions): string {
         <div class="bm-sub">${esc(ref.target.slice(0, 7))}</div>
       </div>
       <div class="bm-acts">
-        <button class="btn" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''}>检出跟踪</button>
-        <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''}>合并</button>
-        <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="将当前分支变基到 ${esc(ref.name)}">Rebase</button>
-        <button class="btn danger" type="button" data-bm-delete-remote="${esc(ref.name)}" ${
-          busy || isProtected ? 'disabled' : ''
-        } title="${isProtected ? '受保护远端分支不可删除' : '删除远端分支（git push --delete）'}">${icon('trash')}</button>
+        <button class="btn primary" type="button" data-bm-checkout="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="检出远端分支并在本地创建跟踪分支（git checkout --track）">检出并跟踪</button>
+        <details class="row-more">
+          <summary class="btn bm-more-btn" title="更多远端分支操作">${icon('more')}</summary>
+          <div class="row-more-menu">
+            <button class="btn" type="button" data-bm-merge="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="合并 ${esc(ref.name)} 到当前分支 ${esc(current || 'HEAD')}">${icon('merge')} 合并到当前分支</button>
+            <button class="btn" type="button" data-bm-rebase="${esc(ref.name)}" ${busy ? 'disabled' : ''} title="将当前分支变基到 ${esc(ref.name)}（git rebase ${esc(
+              ref.name,
+            )}）">${icon('branch')} 变基到该分支</button>
+            <button class="btn danger" type="button" data-bm-delete-remote="${esc(ref.name)}" ${
+              busy || isProtected ? 'disabled' : ''
+            } title="${isProtected ? '受保护远端分支不可删除' : '删除远端分支（git push --delete）'}">${icon('trash')} 删除远端分支</button>
+          </div>
+        </details>
       </div>
     </div>`;
   };
@@ -169,26 +195,34 @@ export function renderBranchModal(opts: BranchModalOptions): string {
   let bodyHtml = '';
   if (tab === 'branches') {
     bodyHtml = `
-      <div class="bm-form">
-        <div style="font-size:10.5px;color:var(--muted)">新建分支（支持指定起点提交或分支）</div>
-        <div class="bm-inputs">
-          <input id="bmNewName" placeholder="新分支名（例：feat/branch-ops）" autocomplete="off" spellcheck="false">
-          <input id="bmNewStart" value="${esc(defaultStart)}" placeholder="起点（默认 HEAD）" style="max-width:140px" autocomplete="off" spellcheck="false">
-          <label class="check-wrap">
-            <input type="checkbox" id="bmNewCheckout" checked>
-            <span class="check-box">${icon('check')}</span>
-            <span>创建后切换</span>
-          </label>
-          <button class="btn primary" type="button" id="bmCreateBtn" ${busy ? 'disabled' : ''}>${
-            busy ? '处理中…' : '+ 新建分支'
-          }</button>
+      <div class="bm-toolbar">
+        <div class="search-field bm-search">
+          ${icon('search')}
+          <input id="bmSearch" type="text" value="${esc(filter)}" placeholder="过滤本地与远端分支…" autocomplete="off" spellcheck="false">
         </div>
+        <button class="btn${showCreate ? ' primary' : ''}" type="button" id="bmToggleCreate" title="新建本地分支（可指定起点提交或分支）">
+          ${icon('plus')} 新建分支
+        </button>
       </div>
-
-      <div class="search-field">
-        ${icon('search')}
-        <input id="bmSearch" type="text" value="${esc(filter)}" placeholder="过滤本地与远端分支…" autocomplete="off" spellcheck="false">
-      </div>
+      ${
+        showCreate
+          ? `<div class="bm-form">
+              <div style="font-size:10.5px;color:var(--muted)">新建分支（支持指定起点提交或分支）</div>
+              <div class="bm-inputs">
+                <input id="bmNewName" placeholder="新分支名（例：feat/branch-ops）" autocomplete="off" spellcheck="false">
+                <input id="bmNewStart" value="${esc(defaultStart)}" placeholder="起点（默认 HEAD）" style="max-width:140px" autocomplete="off" spellcheck="false">
+                <label class="check-wrap">
+                  <input type="checkbox" id="bmNewCheckout" checked>
+                  <span class="check-box">${icon('check')}</span>
+                  <span>创建后切换</span>
+                </label>
+                <button class="btn primary" type="button" id="bmCreateBtn" ${busy ? 'disabled' : ''}>${
+                  busy ? '处理中…' : '创建分支'
+                }</button>
+              </div>
+            </div>`
+          : ''
+      }
 
       <div class="bm-sec-title">本地分支 · ${locals.length}</div>
       <div class="bm-list">
@@ -261,7 +295,7 @@ export function renderBranchModal(opts: BranchModalOptions): string {
     <div class="modal-backdrop" data-modal-backdrop="1">
       <div class="modal medium" role="dialog" aria-modal="true" aria-label="分支、标签与远端管理">
         <div class="mhead">
-          <span class="mhead-title">${icon('branch')} 仓库管理 · ${esc(repo.name)}</span>
+          <span class="mhead-title">${icon('branch')} 分支管理 · ${esc(repo.name)}</span>
           <span class="mbadge ok">${esc(current || 'detached')}</span>
           ${
             repo.ahead || repo.behind
@@ -286,10 +320,10 @@ export function renderBranchModal(opts: BranchModalOptions): string {
             ${icon('branch')} 分支 <span class="tab-cnt">${locals.length + remoteRefs.length}</span>
           </button>
           <button class="modal-tab${tab === 'tags' ? ' active' : ''}" type="button" data-bm-tab="tags">
-            ${icon('tag')} Tags <span class="tab-cnt">${tags.length}</span>
+            ${icon('tag')} 标签 <span class="tab-cnt">${tags.length}</span>
           </button>
           <button class="modal-tab${tab === 'remotes' ? ' active' : ''}" type="button" data-bm-tab="remotes">
-            ${icon('globe')} Remotes <span class="tab-cnt">${remotes.length}</span>
+            ${icon('globe')} 远端 <span class="tab-cnt">${remotes.length}</span>
           </button>
         </div>
 

@@ -47,17 +47,17 @@ export const renderWorktreeModal = (
 
   return `
     <div class="modal-backdrop" data-modal-backdrop="1">
-      <div class="modal medium" role="dialog" aria-modal="true" aria-label="Worktree 管理">
+      <div class="modal medium" role="dialog" aria-modal="true" aria-label="Worktree / Hand 工作树管理">
         <div class="mhead">
-          <span class="mhead-title">${icon('folder')} Worktree / Hand 管理 · ${esc(repoName)}</span>
+          <span class="mhead-title">${icon('folder')} Worktree / Hand 工作树管理 · ${esc(repoName)}</span>
           <span class="mbadge">${items.length} 个工作区</span>
           <span class="spacer"></span>
-          <button class="btn" type="button" id="wtPrune" ${busy ? 'disabled' : ''}>Prune 失效引用</button>
+          <button class="btn" type="button" id="wtPrune" ${busy ? 'disabled' : ''} title="git worktree prune：清理目录已被删除的 worktree 记录">清理失效记录</button>
           <button class="btn" type="button" id="wtClose">关闭</button>
         </div>
         <div class="bm-body">
           <div class="bm-form">
-            <div style="font-size:10.5px;color:var(--muted)">新建 Hand Worktree（默认创建在 &lt;root&gt;/.knit/hands/，不污染当前仓库）</div>
+            <div style="font-size:10.5px;color:var(--muted)">新建 Hand 工作树：带独立分支的附加工作目录，默认创建在 &lt;root&gt;/.knit/hands/，不占用当前仓库目录</div>
             <div class="bm-inputs">
               <input id="wtBranch" placeholder="新分支名（例：hand/fix-ipc）" autocomplete="off" spellcheck="false">
               <input id="wtStart" value="${esc(defaultStart)}" placeholder="起点（默认 HEAD）" style="max-width:140px" autocomplete="off" spellcheck="false">

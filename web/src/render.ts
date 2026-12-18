@@ -37,7 +37,6 @@ import {
   renderQuickChanges,
 } from './views/log';
 import { renderMergeModal } from './views/merge';
-import { renderRootModal } from './views/popover';
 import { renderRebaseModal } from './views/rebase';
 import { renderReflogModal } from './views/reflog';
 import { renderRepoModal } from './views/repo-modal';
@@ -81,32 +80,6 @@ function bindMergeSyncScroll(container: HTMLElement): void {
       });
     });
   }
-}
-
-
-let rebaseDragFrom = -1;
-function bindRebaseDrag(container: HTMLElement): void {
-  container.querySelectorAll<HTMLElement>('.rb-row').forEach((row) => {
-    row.addEventListener('dragstart', () => {
-      rebaseDragFrom = Number(row.dataset.rbIdx ?? -1);
-    });
-    row.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      row.classList.add('drag-over');
-    });
-    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', (e) => {
-      e.preventDefault();
-      row.classList.remove('drag-over');
-      const to = Number(row.dataset.rbIdx ?? -1);
-      if (state.rebase && rebaseDragFrom >= 0 && to >= 0 && rebaseDragFrom !== to) {
-        const [moved] = state.rebase.items.splice(rebaseDragFrom, 1);
-        if (moved) state.rebase.items.splice(to, 0, moved);
-        renderModal();
-      }
-      rebaseDragFrom = -1;
-    });
-  });
 }
 
 
@@ -185,17 +158,6 @@ export function renderModal(): void {
     root.innerHTML = renderDiscardModal(repo, m.data.targets);
     return;
   }
-  if (m.kind === 'root' && state.host) {
-    const allGlobs = Array.from(new Set([...DEFAULT_GLOBS, ...state.host.excludeGlobs]));
-    root.innerHTML = renderRootModal(
-      state.host.root,
-      allGlobs,
-      state.host.excludeGlobs,
-      state.excluded,
-      state.host.extraRoots ?? [],
-    );
-    return;
-  }
   if (m.kind === 'merge' && state.merge) {
     root.innerHTML = renderMergeModal({
       state: state.merge.state,
@@ -221,6 +183,7 @@ export function renderModal(): void {
       filter: state.branchModal.filter,
       editingRemote: state.branchModal.editingRemote,
       editingBranch: state.branchModal.editingBranch,
+      showCreate: state.branchModal.showCreate,
     });
     return;
   }
@@ -264,10 +227,13 @@ export function renderModal(): void {
   }
   if (m.kind === 'settings' && state.host) {
     const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    const allGlobs = Array.from(new Set([...DEFAULT_GLOBS, ...state.host.excludeGlobs]));
     root.innerHTML = renderSettingsModal({
       host: state.host,
       theme,
       saving: m.saving,
+      excluded: state.excluded,
+      allGlobs,
     });
     return;
   }
@@ -277,6 +243,7 @@ export function renderModal(): void {
       entries: state.reflog.entries,
       loading: state.reflog.loading,
       busy: state.reflog.busy,
+      selected: state.reflog.selected,
     });
     return;
   }
@@ -290,7 +257,6 @@ export function renderModal(): void {
   }
   if (m.kind === 'rebase' && state.rebase) {
     root.innerHTML = renderRebaseModal(state.rebase.onto, state.rebase.items, state.rebase.busy);
-    bindRebaseDrag(root);
     return;
   }
   if (m.kind === 'worktree' && state.worktree && repo) {
@@ -404,8 +370,14 @@ export function renderTopBarState(): void {
   if (topRepo) {
     topRepo.classList.toggle('empty', !repo);
     topRepo.title = repo
-      ? `当前仓库：${repo.path}（右侧 Fetch / Pull / Push / 分支操作仅作用于该仓库）`
+      ? `当前仓库：${repo.path}（同组 Fetch / Pull / Push / 分支操作仅作用于该仓库）`
       : '尚未选择仓库';
+  }
+  const topRepoGroup = document.getElementById('topRepoGroup');
+  if (topRepoGroup) {
+    topRepoGroup.title = repo
+      ? `以下操作仅作用于当前仓库 ${repo.name}`
+      : '选择仓库后可使用 Fetch / Pull / Push / 分支管理';
   }
   for (const btn of [fetchBtn, pullBtn, pushBtn, branchMgrBtn]) {
     if (btn) btn.disabled = !repo;
@@ -475,13 +447,10 @@ export function renderViewBar(): void {
       right.innerHTML = `<span style="color:var(--accent-strong)">${esc(state.busy)}</span>`;
     } else if (!repo) {
       right.innerHTML = `<span class="vb-clean">未选择仓库</span>`;
-    } else if (count > 0) {
-      const conf = state.changes.filter((f) => f.conflict).length || repo.dirty.conflicted;
-      right.innerHTML = conf
-        ? `<span style="color:var(--red);font-weight:550">${conf} 个冲突 · ${count} 个未提交更改</span>`
-        : `<span>${count} 个未提交更改</span>`;
     } else {
-      right.innerHTML = `<span class="vb-clean">工作区干净</span>`;
+      // Status counts live on the Changes tab badge and the clickable
+      // quick-changes entry so this area only carries transient progress.
+      right.innerHTML = '';
     }
   }
 }
@@ -546,6 +515,7 @@ export function renderLogArea(): void {
     query: state.filterQuery,
     filterPath: state.fileFilter,
     filtering: hasActiveLogFilters(filter),
+    loading: state.logLoading,
     scrollTop: prevScrollTop,
     viewportHeight: listEl.clientHeight || 600,
     hasMore: filter.hasMore,
@@ -618,7 +588,6 @@ export function renderChangesArea(): void {
   }
 
   head.innerHTML = renderChangesHead({
-    repo,
     files: state.changes,
     opState: state.opState,
     rebaseInProgress: Boolean(state.rebaseState?.inProgress),
@@ -756,7 +725,6 @@ export function renderTerminalOnly(focusInput = false): void {
   if (!document.getElementById('termBody') || !terminal.querySelector('.term-head')) {
     terminal.innerHTML = renderTerminalHeader(
       repo,
-      currentCommit(),
       state.termOpen,
       state.termTabs,
       state.activeTermTab,
@@ -767,7 +735,6 @@ export function renderTerminalOnly(focusInput = false): void {
       const scrollLeft = head.querySelector<HTMLElement>('.term-tabs')?.scrollLeft ?? 0;
       head.outerHTML = renderTerminalHeader(
         repo,
-        currentCommit(),
         state.termOpen,
         state.termTabs,
         state.activeTermTab,
@@ -833,6 +800,7 @@ export function refreshLogRowsOnly(): void {
     query: state.filterQuery,
     filterPath: state.fileFilter,
     filtering: hasActiveLogFilters(filter),
+    loading: state.logLoading,
     scrollTop: list.scrollTop,
     viewportHeight: list.clientHeight || 600,
     hasMore: filter.hasMore,

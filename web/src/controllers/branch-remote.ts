@@ -164,7 +164,7 @@ export async function runBranchPush(includeTags = false): Promise<void> {
   }
 }
 
-export async function openBranchModal(tab: BranchModalTab = 'branches'): Promise<void> {
+export async function openBranchModal(tab: BranchModalTab = 'branches', showCreate = false): Promise<void> {
   const repo = selectedRepo();
   if (!repo) return;
   closePopover();
@@ -176,6 +176,7 @@ export async function openBranchModal(tab: BranchModalTab = 'branches'): Promise
     filter: '',
     editingRemote: null,
     editingBranch: null,
+    showCreate,
   };
   state.modal = { kind: 'branch' };
   renderModal();
@@ -563,6 +564,7 @@ export async function createBranchFromModal(): Promise<void> {
     if (state.branchModal) {
       state.branchModal.refs = refs.refs;
       state.branchModal.busy = false;
+      state.branchModal.showCreate = false;
     }
     await refreshAfterWrite(true);
     renderModal();

@@ -197,6 +197,9 @@ export const api = {
       offset?: number;
       pickaxe?: string;
       pickaxeRegex?: boolean;
+      author?: string;
+      since?: string;
+      query?: string;
     } = {},
   ) => call<LogResult>('Log.list', { path, limit, ...opts }),
 

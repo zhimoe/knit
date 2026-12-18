@@ -2,6 +2,7 @@
 // highlighting (aligned with knit-prototype/app.js + host word-level hl spans).
 
 import { esc } from './util';
+export { timeCompact } from './util';
 
 export const icon = (name: string, cls = 'ic'): string =>
   `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
@@ -91,20 +92,6 @@ export function shortPath(path: string): string {
     .replace(/\\/g, '/')
     .replace(/^\/Users\/[^/]+/, '~')
     .replace(/^[A-Za-z]:\/Users\/[^/]+/i, '~');
-}
-
-export function timeCompact(epochMs: number): string {
-  if (!epochMs) return '—';
-  const mins = Math.max(0, Math.round((Date.now() - epochMs) / 60000));
-  if (mins < 1) return '刚刚';
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  if (days === 1) return '昨天';
-  if (days < 7) return `${days}d`;
-  const d = new Date(epochMs);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 export function absTime(epochMs: number): string {

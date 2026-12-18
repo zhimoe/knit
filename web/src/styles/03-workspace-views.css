@@ -747,7 +747,7 @@ body.resizing-v { cursor: row-resize; user-select: none; }
   min-width: 0;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(280px, 1fr) 5px minmax(280px, min(var(--details-w, clamp(380px, 42vw, 660px)), calc(100% - 285px)));
+  grid-template-columns: minmax(280px, 1fr) 5px minmax(280px, min(var(--details-w, clamp(460px, 46vw, 760px)), calc(100% - 285px)));
 }
 .workspace.changes-mode { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
 .workspace.changes-mode .content-area { grid-template-columns: minmax(0, 1fr); }

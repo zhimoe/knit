@@ -55,12 +55,14 @@ export interface BranchView {
   filter: string;
   editingRemote: string | null;
   editingBranch: string | null;
+  showCreate: boolean;
 }
 
 export interface ReflogView {
   entries: ReflogEntry[];
   loading: boolean;
   busy: boolean;
+  selected: number;
 }
 
 export interface RepoModalView {
@@ -107,7 +109,6 @@ export type ActiveModal =
   | { kind: 'branch' }
   | { kind: 'rebase' }
   | { kind: 'worktree' }
-  | { kind: 'root' }
   | { kind: 'settings'; saving: boolean }
   | { kind: 'reflog' }
   | { kind: 'repo' }
@@ -140,6 +141,7 @@ export interface AppState {
   logHasMore: boolean;
   logNextCursor: string;
   logLoadingMore: boolean;
+  logLoading: boolean;
   logScrollTop: number;
   commitIndex: number;
   commitFiles: FileEntry[];
@@ -240,6 +242,7 @@ export const state: AppState = {
   logHasMore: false,
   logNextCursor: '',
   logLoadingMore: false,
+  logLoading: false,
   logScrollTop: 0,
   commitIndex: 0,
   commitFiles: [],
@@ -315,22 +318,9 @@ export const $ = <T extends HTMLElement = HTMLElement>(selector: string): T => {
 export const selectedRepo = (): Repo | null => state.repos.find((repo) => repo.path === state.selectedPath) ?? null;
 
 export function visibleCommitList(): Commit[] {
-  const now = Date.now();
-  const cutoff =
-    state.timeFilter === 'today'
-      ? now - 86_400_000
-      : state.timeFilter === 'week'
-        ? now - 7 * 86_400_000
-        : state.timeFilter === 'month'
-          ? now - 30 * 86_400_000
-          : 0;
-  const query = state.filterQuery.trim().toLowerCase();
-  return state.commits.filter((commit) => {
-    if (state.authorFilter && commit.author.name !== state.authorFilter) return false;
-    if (cutoff && commit.committedAt < cutoff) return false;
-    if (!query) return true;
-    return `${commit.subject} ${commit.hash} ${commit.author.name}`.toLowerCase().includes(query);
-  });
+  // Query / author / time filters are applied by Log.list on the host so they
+  // cover the full history (and pagination keeps working under a filter).
+  return state.commits;
 }
 
 export function currentCommitIndex(): number {
@@ -377,7 +367,7 @@ export function currentLogFilter(commits: Commit[]): LogFilterState {
     total: state.commits.length,
     shown: commits.length,
     ms: state.logMs,
-    hasMore: state.logHasMore && !state.filterQuery && !state.authorFilter && state.timeFilter === 'all',
+    hasMore: state.logHasMore,
     loadingMore: state.logLoadingMore,
     rebaseInProgress: Boolean(state.rebaseState?.inProgress),
     rebaseProgress:

@@ -20,7 +20,7 @@ export const renderConsole = (entries: ConsoleEntry[]): string => `
   <div class="aux-head">
     ${icon('terminal')}
     <span class="aux-title">Git Console</span>
-    <span class="aux-sub">${entries.length} 条记录 · 读路径 in-process（libgit2），写路径走 git CLI</span>
+    <span class="aux-sub">${entries.length} 条记录 · 读操作优先使用内置 Git 读取（失败时回退 git CLI），写操作走 git CLI</span>
     <span class="spacer"></span>
     <button class="btn" type="button" data-act="refresh-console">${icon('refresh')} 刷新</button>
   </div>

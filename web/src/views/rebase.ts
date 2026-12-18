@@ -25,8 +25,7 @@ export const renderRebaseModal = (onto: string, items: RebaseCommit[], busy: boo
       const needsMsg = item.action === 'reword' || item.action === 'squash';
       const dim = item.action === 'drop' ? ' dropped' : '';
       return `
-        <tr class="rb-row${dim}" draggable="true" data-rb-idx="${idx}">
-          <td class="rb-drag" title="拖拽排序">⋮⋮</td>
+        <tr class="rb-row${dim}" data-rb-idx="${idx}">
           <td>
             <select class="rb-sel" data-rb-action="${idx}">${options}</select>
           </td>
@@ -65,9 +64,9 @@ export const renderRebaseModal = (onto: string, items: RebaseCommit[], busy: boo
         <div class="rb-body">
           ${
             items.length
-              ? `<div class="rb-hint">从上到下按时间先后重放（最旧在顶部）；拖拽行或点 ↑/↓ 调整顺序。变基前会自动保存 reflog 书签。</div>
+              ? `<div class="rb-hint">从上到下按时间先后重放（最旧在顶部）；使用右侧 ↑/↓ 调整顺序。变基前会自动保存 reflog 书签。</div>
                  <table class="rb-table">
-                   <thead><tr><th></th><th>操作</th><th>Hash</th><th>提交信息</th><th>作者</th><th>排序</th></tr></thead>
+                   <thead><tr><th>操作</th><th>Hash</th><th>提交信息</th><th>作者</th><th>排序</th></tr></thead>
                    <tbody>${rows}</tbody>
                  </table>`
               : `<div class="cv-clean-state"><strong>没有可变的提交</strong><span>该提交就是当前 HEAD，请选择更早的基点再试。</span></div>`

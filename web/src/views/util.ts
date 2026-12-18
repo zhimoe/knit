@@ -6,17 +6,23 @@ export const esc = (value: string): string =>
 export const dirtyTotal = (repo: Repo): number =>
   repo.dirty.staged + repo.dirty.unstaged + repo.dirty.untracked + repo.dirty.conflicted;
 
-/** docs/06 §8: <1min 刚刚, <1h N 分钟前, <24h N 小时前, <7d N 天前, 否则日期 */
-export const relTime = (epochMs: number): string => {
+/** Unified compact English relative time: <1m "now", <1h "Nm", <24h "Nh",
+ *  <7d "Nd", otherwise "M/D" (with year when it differs from the current year). */
+export const timeCompact = (epochMs: number): string => {
   if (!epochMs) return '—';
-  const diff = Date.now() - epochMs;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
+  const mins = Math.max(0, Math.round((Date.now() - epochMs) / 60_000));
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
   const date = new Date(epochMs);
-  return `${date.getMonth() + 1}月${date.getDate()}日`;
+  const md = `${date.getMonth() + 1}/${date.getDate()}`;
+  return date.getFullYear() === new Date().getFullYear() ? md : `${date.getFullYear()}/${md}`;
 };
+
+export const relTime = timeCompact;
 
 export const commitDate = (commit: Commit): string => relTime(commit.committedAt);
 
@@ -53,10 +59,10 @@ export const stripAnsi = (text: string): string =>
 
 export const relativeDraftTime = (ts: number): string => {
   const diff = Date.now() - ts;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+  if (diff < 60_000) return 'now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`;
   const date = new Date(ts);
-  return `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(
+  return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(
     date.getMinutes(),
   ).padStart(2, '0')}`;
 };

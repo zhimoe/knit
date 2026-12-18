@@ -314,7 +314,7 @@ export function acceptAllMerge(side: 'ours' | 'theirs'): void {
   });
   merge.customText = null;
   renderModal();
-  toast(side === 'ours' ? '已全部采用左边 Yours' : '已全部采用右边 Theirs', 'success');
+  toast(side === 'ours' ? '已全部采用当前分支' : '已全部采用合入分支', 'success');
 }
 
 export async function resolveBinaryMergeSide(side: 'ours' | 'theirs'): Promise<void> {
@@ -323,7 +323,7 @@ export async function resolveBinaryMergeSide(side: 'ours' | 'theirs'): Promise<v
   if (!repo || !merge) return;
   try {
     await api.mergeResolveSide(repo.path, merge.file, side);
-    toast(`已保留 ${side === 'ours' ? 'Yours' : 'Theirs'} 并暂存：${merge.file}`, 'success');
+    toast(`已保留${side === 'ours' ? '当前分支' : '合入分支'}版本并暂存：${merge.file}`, 'success');
     closeModal();
     await refreshAfterWrite(false);
   } catch (error) {

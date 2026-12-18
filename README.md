@@ -47,6 +47,7 @@ cat "$out/paint"
 - [架构、线程与 IPC](docs/03-architecture.md) · [宿主模块](src/knit/README.md) · [前端模块](web/src/README.md)
 - [Git 读写与恢复边界](docs/04-git-layer.md) · [终端](docs/05-terminal.md)
 - [数据存储与隐私](docs/06-data-model.md) · [跨平台排错和回归清单](docs/07-pitfalls.md)
+- [交互与界面整改说明（前后对比）](docs/08-ui-rework.md)
 
 ## 打包与发布
 
@@ -92,6 +93,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 | 快捷键 | 功能 |
 | --- | --- |
 | `⌘P` / `Ctrl+P` | 聚焦并搜索仓库（收起侧栏时自动展开） |
+| `⌘F` / `Ctrl+F` | 在 Log 视图中聚焦提交信息搜索框 |
 | `⌘K` / `Ctrl+K` | 打开命令面板（分支 / Fetch / Pull / Rebase / Reset / Worktree / Force Push） |
 | `⌘1` – `⌘4` / `Ctrl+1` – `4` | 切换 `Log` / `Changes` / `Console` / `Shelf` 视图 |
 | `⌃J` / `Ctrl+J` | 展开 / 收起底部终端 |

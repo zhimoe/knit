@@ -98,6 +98,19 @@ suite "v0.4.0 git operations":
     check hitsG.len == 1
     check hitsG[0].hash == c2
 
+    # Host-side filters: commit message query, author and since
+    let (qHits, _, _) = logPage(repo, 20, query = "token")
+    check qHits.len == 1
+    check qHits[0].hash == c2
+    let (aHits, _, _) = logPage(repo, 20, author = "knit test")
+    check aHits.len == 3
+    let (aNone, _, _) = logPage(repo, 20, author = "nobody-xyz")
+    check aNone.len == 0
+    let (early, _, _) = logPage(repo, 20, since = "2000-01-01T00:00:00.000Z")
+    check early.len == 3
+    let (future, _, _) = logPage(repo, 20, since = "2030-01-01T00:00:00.000Z")
+    check future.len == 0
+
     # Reflog
     let rl = reflogOf(repo, 20)
     check rl.len >= 3
