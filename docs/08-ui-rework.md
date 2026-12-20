@@ -104,6 +104,13 @@
 - Worktree 沿用中文说明，术语与按钮名称保持一致。
 - Console 说明与实际读取路径一致（优先内置 Git 读取，失败回退 git CLI；写操作走 git CLI）。
 
+### 2.7 终端
+
+![终端](assets/ui-rework/after-terminal.png)
+
+- 收起态只保留「终端」与展开快捷键；展开且存在会话时才显示清屏按钮（橡皮擦图标）。
+- 上下文只显示「仓库名 · 分支」，tooltip 说明终端启动目录为仓库根目录。
+
 ## 3. 清单逐项对照（1–29）
 
 | 编号 | 原问题 | 整改后 | 主要位置 |
@@ -143,7 +150,7 @@
 - 前端：`bun test` 14 项通过；`bun run build` 与 `tsc --noEmit` 通过。
 - 静态检查：`./scripts/check.sh` 通过（版本一致性、前端、Nim 多平台 `nim check`）。
 - 宿主测试：`tests/test_all.nim`（`-d:knitNoLibgit2`）通过，包含 Log 作者/时间/提交信息过滤回归测试。
-- 截图：通过离线夹具在 1440×900 下重新生成 Log、Changes、Merge、Branches、Settings、Reflog、Shelf、命令面板、Rebase、Worktree、Console 截图并存放在 `docs/assets/ui-rework/`；`web/test/harness.html` 增加了仅供截图/测试使用的 `#shelf`、`#settings`、`#reflog`、`#worktree`、`#rebase`、`#palette` 路由。
+- 截图：通过离线夹具在 1440×900 下重新生成 Log、Changes、Merge、Branches、Settings、Reflog、Shelf、命令面板、Rebase、Worktree、Console、终端截图并存放在 `docs/assets/ui-rework/`；`web/test/harness.html` 增加了仅供截图/测试使用的 `#shelf`、`#settings`、`#reflog`、`#worktree`、`#rebase`、`#palette`、`#terminal` 路由。README 引用的 `docs/assets/*.png` 已同步替换为同一夹具生成的最新界面截图。
 - macOS 构建：`scripts/build-macos-app.sh` 全部步骤通过，生成 `dist/Knit.app` 与 `dist/Knit-macos-arm64.dmg`，冒烟启动通过，签名校验通过。
   说明：构建时本机 git 访问 GitHub 出现 TLS 错误，`nimble install -d` 无法联网；由于 Nimi 已固定在本地 Nimble 缓存且 `nimble.paths` 可用，本次使用现有缓存完成 Nim 编译，构建脚本其余步骤（打包、签名、冒烟、DMG）正常执行。
-- 未提交 commit。
+- 相关改动已随 UI 整改提交。

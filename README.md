@@ -15,8 +15,8 @@ Knit 是多仓库 Git 桌面客户端。选择一个代码目录，即可在同�
 
 | 视图 | 主要功能 |
 |---|---|
-| Log | 提交图、内容搜索、范围比较、Blame、Reflog |
-| [Changes](docs/assets/changes.png) | 并排、统一及图片 Diff，行和块暂存、草稿、Amend、提交并推送 |
+| Log | 提交图、提交信息 / 作者 / 时间 / 路径 / Pickaxe 全历史筛选、范围比较、Blame、Reflog |
+| [Changes](docs/assets/changes.png) | 已暂存 / 未暂存分区，并排、统一及图片 Diff，行和块暂存、草稿、Amend、提交并推送 |
 | [分支管理](docs/assets/branches.png) | 分支、标签、远端、合并、变基和工作树 |
 | [冲突处理](docs/assets/merge.png) | 三栏编辑、冲突块选择和二进制文件选边 |
 | Shelf 和 Console | 补丁、stash、可用快照、Git 命令和耗时 |
