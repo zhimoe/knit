@@ -55,6 +55,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -87,10 +92,11 @@ jobs:
 
           (cd release && sha256sum * > ../SHA256SUMS)
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" SHA256SUMS --clobber
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "${FILES[@]}" SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
               --title "knit ${VERSION}" \
               --generate-notes
           fi
