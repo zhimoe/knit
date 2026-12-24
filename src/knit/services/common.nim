@@ -47,7 +47,7 @@ proc strListArg*(node: JsonNode, key: string): seq[string] =
       result.add item.getStr("")
 
 proc limited*(text, what: string): string =
-  ## Hard ceiling from AGENTS.md #3; the page must never receive one huge JSON
+  ## Hard ceiling: the page must never receive one huge JSON
   ## blob through the bridge.
   if text.len <= 250_000:
     text
@@ -62,7 +62,7 @@ proc requirePath*(node: JsonNode): string =
 # --- error mapping ---------------------------------------------------------
 
 proc gitError*(kind: string, res: GitResult): string =
-  ## docs/04 §7: map stderr to a stable kind and a Chinese message.
+  ## Map stderr to a stable kind and a Chinese message.
   if res.timedOut:
     return errEnvelope("timeout", "操作超时，已中止")
   let raw = if res.error.strip().len > 0: res.error.strip() else: res.output.strip()
@@ -105,7 +105,7 @@ proc writeOk*(res: GitResult, extra: JsonNode = nil): string =
   else:
     okEnvelope(extra)
 
-# --- per-repo write serialisation (docs/03 §2) -----------------------------
+# --- per-repo write serialisation -----------------------------------------
 # Striped static lock array: zero GC allocations across threads (--mm:refc safe).
 
 const RepoLockStripes = 64

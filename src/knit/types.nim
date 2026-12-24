@@ -1,5 +1,5 @@
 ## Wire types shared by the host services. Field names are camelCase on the wire
-## (see docs/06-data-model.md); the TypeScript side mirrors these exactly.
+## The TypeScript side mirrors these exactly.
 
 import std/[bitops, json, locks, os, strutils, tables, times]
 
@@ -67,7 +67,7 @@ type
     oldNo*: int             ## 0 = no line on this side
     newNo*: int
     text*: string
-    hl*: seq[HlRange]       ## docs/02 §3.5: at most one range per row
+    hl*: seq[HlRange]       ## at most one range per row
     cr*: bool               ## this source line ended with CRLF
     noEol*: bool            ## this source line is the last line and has no newline
 
@@ -220,7 +220,7 @@ proc isValidUtf8*(s: string): bool =
 
 proc sanitizeUtf8*(s: string): string =
   ## Git and filesystems may emit raw bytes (legacy encodings on Windows).
-  ## JSON must be valid UTF-8, so invalid sequences become U+FFFD (docs/04 §5).
+  ## JSON must be valid UTF-8, so invalid sequences become U+FFFD.
   ## Valid UTF-8 is returned unchanged without copying (hot path for lines,
   ## commit messages and paths).
   if isValidUtf8(s):
@@ -364,7 +364,7 @@ proc sha1Hex*(data: string): string =
             toHex(h3, 8) & toHex(h4, 8)).toLowerAscii()
 
 proc repoId*(path: string): string =
-  ## docs/06 §1: sha1 of the normalized path, first 12 hex chars, lowercased.
+  ## sha1 of the normalized path, first 12 hex chars, lowercased.
   ## Windows is case-insensitive, so fold case before hashing.
   let key = when defined(windows): normalizePath(path).toLowerAscii()
             else: normalizePath(path)
@@ -716,7 +716,7 @@ proc toJson*(items: seq[ShelfItem]): JsonNode =
   for item in items:
     result.add toJson(item)
 
-# --- envelope (docs/03 §3.1) ----------------------------------------------
+# --- envelope --------------------------------------------------------------
 
 proc okEnvelope*(data: JsonNode): string =
   result = $ %*{"ok": true, "data": data}

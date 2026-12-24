@@ -1,4 +1,4 @@
-// Typed wrappers over Nimi v0.6.8's IPC bridge (docs/03 §3).
+// Typed wrappers over Nimi's IPC bridge.
 //
 // Background methods (`Repo.*`, `Log.*`, `Diff.*`, …) run on Nimi's GC-free
 // worker pool, support AbortSignal cancellation via `window.nimi.stream`, and

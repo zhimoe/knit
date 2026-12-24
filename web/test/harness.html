@@ -224,7 +224,20 @@ window.nimi = {
     if (method === 'Repo.changes') return env({ files: changes, ms: 5 });
     if (method === 'Repo.reset' || method === 'Repo.addGitignore') return env({ ok: true });
     if (method === 'Repo.clone' || method === 'Repo.init') return env({ ok: true, path: '/Users/zhimoe/code/new-repo' });
-    if (method === 'Log.list') return env({ commits, hasMore: false, nextCursor: '', ms: 12 });
+    if (method === 'Log.list') {
+      const a = parseArg(arg);
+      let list = commits;
+      if (a.query) {
+        const q = String(a.query).toLowerCase();
+        list = list.filter((c) => `${c.subject}\n${c.body}`.toLowerCase().includes(q));
+      }
+      if (a.author) list = list.filter((c) => c.author.name === a.author);
+      if (a.since) {
+        const since = Date.parse(a.since);
+        if (Number.isFinite(since)) list = list.filter((c) => c.committedAt >= since);
+      }
+      return env({ commits: list, hasMore: false, nextCursor: '', ms: 12 });
+    }
     if (method === 'Log.files' || method === 'Log.fileStats' || method === 'Log.compareFiles') return env(commitFiles);
     if (method === 'Log.refs') return env({ refs });
     if (method === 'Log.reflog') return env({ entries: [

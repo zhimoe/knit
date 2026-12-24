@@ -4,7 +4,7 @@ import std/[os, strutils, tables]
 
 import ./[runner, read_cli, write_cli]
 
-# --- interactive rebase (docs/04 §4, docs/07 M5.1) -------------------------
+# --- interactive rebase ----------------------------------------------------
 
 type
   RebaseTodoItem* = object
@@ -54,7 +54,7 @@ proc rebasePlan*(repoPath, onto: string): seq[RebaseTodoItem] =
     )
 
 proc rebaseState*(repoPath: string): RebaseStateInfo =
-  ## Inspect `.git/rebase-merge` / `.git/rebase-apply` (docs/04 §4).
+  ## Inspect `.git/rebase-merge` / `.git/rebase-apply`.
   let gd = gitDirOf(repoPath)
   if gd.len == 0:
     return

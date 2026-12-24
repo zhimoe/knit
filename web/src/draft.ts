@@ -1,4 +1,4 @@
-// Commit-message memory (docs/02 §3.6, docs/06 §6).
+// Commit-message memory and per-repo localStorage keys.
 //
 // localStorage keyed by repoId; the host never sees the draft in P0.
 

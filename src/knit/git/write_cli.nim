@@ -28,7 +28,7 @@ template requireBookmark*(repoPath, op: string) =
     return saved
 
 proc createStashSnapshot*(repoPath, label: string): string =
-  ## Create a detached stash commit without modifying working tree (docs/04 §8).
+  ## Create a detached stash commit without modifying working tree.
   let snapshot = runGit(repoPath, ["stash", "create", label], timeoutMs = 30_000)
   let sha = snapshot.output.strip()
   if not snapshot.failed and sha.len > 0:
@@ -254,7 +254,7 @@ proc discardFiles*(repoPath: string, paths: seq[string],
 
 proc commitStaged*(repoPath, message: string, amend: bool,
                    noVerify = false): GitResult =
-  ## Message goes over stdin (docs/04 §4); hooks run normally unless
+  ## Message goes over stdin; hooks run normally unless
   ## `noVerify` is explicitly enabled via settings.
   var args = @["commit", "-F", "-", "--cleanup=strip"]
   if amend:
@@ -326,7 +326,7 @@ proc stashPop*(repoPath, refName: string): GitResult =
 
 proc applyPatchFile*(repoPath, path: string): GitResult =
   ## Shelf patches made by `git format-patch` start with `From `; working-tree
-  ## diffs do not. Choose the matching apply mode (docs/04 §4).
+  ## diffs do not. Choose the matching apply mode.
   var head = ""
   try:
     let f = open(path, fmRead)

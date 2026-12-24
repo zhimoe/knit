@@ -1,4 +1,4 @@
-## Interactive terminal sessions backed by a real PTY (docs/05).
+## Interactive terminal sessions backed by a real PTY.
 ##
 ## POSIX uses `posix_openpt` + `fork` (see `pty.nim`); Windows uses ConPTY.
 ## Each session owns a dedicated detached reader thread that pushes raw output

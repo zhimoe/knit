@@ -1,4 +1,4 @@
-## Repo discovery with dirMtimes incremental cache (docs/04 §3.1, docs/07 M1.3).
+## Repo discovery with dirMtimes incremental cache.
 ##
 ## Deliberately filesystem-only: `git` is never spawned to decide "is this a
 ## repo". Status is a separate concurrent call so the sidebar can paint before
@@ -33,7 +33,7 @@ proc skippedName(name: string, globs: seq[string]): bool =
   if name == ".git":
     return true
   if name.startsWith("."):
-    return true            # hidden dirs are skipped by default (docs/04 §3.1)
+    return true            # hidden dirs are skipped by default
   when defined(windows):
     # Skip Windows system/profile noise if a user explicitly picks a drive or home dir.
     let low = name.toLowerAscii()
@@ -166,7 +166,7 @@ proc scanIncremental*(root: string, excludeGlobs: seq[string], depth: int,
       reposByParent.mgetOrPut(p, @[]).add r
   scanInto(root, depth, excludeGlobs, prev.dirMtimes, prev.dirSubdirs,
            reposByParent, cacheUsable, result)
-  # Also discover active Knit Hand worktrees under `<root>/.knit/hands/` (docs/05 §1),
+  # Also discover active Knit Hand worktrees under `<root>/.knit/hands/`,
   # which are deliberately outside regular repos and hidden under `.knit/`.
   let handsDir = root / ".knit" / "hands"
   if dirExists(handsDir):

@@ -1,4 +1,4 @@
-﻿# Windows release build & packaging script (docs/03 §8, docs/07 M5.5).
+﻿# Windows release build & packaging script.
 #
 # Prerequisites (MinGW-w64 / MSYS2, matching nimi's gcc — do not mix MSVC):
 #   - Nim 2.x + gcc (MinGW x86_64)

@@ -1,4 +1,4 @@
-## Background IPC service registry facade (docs/03 §3.1).
+## Background IPC service registry facade.
 ##
 ## Individual domain handlers live under `src/knit/services/` so parallel
 ## changes to Repo, Log/Diff, Stage/Commit, Branch/Remote, Rebase/Merge, or

@@ -60,7 +60,7 @@ proc showFatalError(stage, detail: string) =
 
 proc recordJsError(message: string) =
   ## Front-end diagnostics via `window.nimi.reportError` or `Shell.jsError`,
-  ## redacted before writing to `knit.log` (AGENTS.md §2).
+  ## redacted before writing to `knit.log`.
   if message.len == 0:
     return
   logError("web", message)
@@ -77,7 +77,7 @@ proc bootFailed(self: Shell) =
     discard postMain(proc() = app.quit())
 
 proc ready(self: Shell, repos: int, ms: int) =
-  ## Called by the page once the sidebar has painted (docs/07 M0 0.1).
+  ## Called by the page once the sidebar has painted.
   let summary = "repos=" & $repos & " ms=" & $ms
   hostEcho("knit: first paint " & summary)
   logInfo("app", "first paint " & summary)

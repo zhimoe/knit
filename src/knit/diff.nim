@@ -1,4 +1,4 @@
-## Structured diffs (docs/02 §3.5, docs/04 §3.4).
+## Structured diffs.
 ##
 ## The host owns hunk splitting, line alignment and word-level highlighting;
 ## the page only renders rows and wraps `hl` ranges in <span>. The CLI is the
@@ -223,7 +223,7 @@ proc tokenize(text: string): seq[Token] =
 
 proc utf16Index(text: string, bytePos: int): int =
   ## Byte offsets become UTF-16 code-unit offsets because that is what JS
-  ## strings index by (docs/06 §2 `hl`).
+  ## strings index by (`hl` uses UTF-16 offsets).
   var i = 0
   while i < text.len and i < bytePos:
     let b = ord(text[i])
@@ -251,8 +251,8 @@ proc utf16Index(text: string, bytePos: int): int =
 
 proc changedRange(tokens: seq[Token], matched: seq[bool],
                   text: string): HlRange =
-  ## First contiguous group of unmatched word tokens (docs/02 §3.5: one
-  ## highlight per row, like JetBrains).
+  ## First contiguous group of unmatched word tokens (one highlight per row,
+  ## like JetBrains).
   var first = -1
   var last = -1
   for i in 0 ..< tokens.len:

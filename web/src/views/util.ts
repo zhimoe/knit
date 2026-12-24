@@ -67,7 +67,7 @@ export const relativeDraftTime = (ts: number): string => {
   ).padStart(2, '0')}`;
 };
 
-/** Last path segments first, for rtl path ellipsis (docs/02 §3.4). */
+/** Last path segments first, for rtl path ellipsis. */
 export const rtlPath = (path: string): string => path;
 
 export const addDel = (file: { additions: number; deletions: number }): string =>

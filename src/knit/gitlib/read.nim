@@ -8,7 +8,7 @@ when defined(knitLibgit2):
   # --- status --------------------------------------------------------------
 
   proc statusOfLib*(repoPath: string): Repo =
-    ## In-process repository status via libgit2 (docs/04 §3.2).
+    ## In-process repository status via libgit2.
     result.path = normalizePath(repoPath)
     result.name = repoPath.lastPathPart
     result.id = repoId(repoPath)

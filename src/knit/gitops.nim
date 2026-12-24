@@ -1,4 +1,4 @@
-## Unified facade for Knit's git read/write operations (docs/04).
+## Unified facade for Knit's git read/write operations.
 ##
 ## Write operations always execute via the git CLI (`git/write_cli.nim`,
 ## `git/branch_remote.nim`, `git/rebase.nim`); read operations dispatch to

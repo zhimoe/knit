@@ -190,7 +190,7 @@ proc drainWorker(ctx: ptr DrainCtx) {.thread.} =
     # never block on a full pipe.
 
 proc killProcessTree*(process: Process, graceMs = 200) =
-  ## Terminate a child process and its descendants (docs/04 §2, docs/07 M3.1).
+  ## Terminate a child process and its descendants.
   if process == nil:
     return
   let pid = process.processID
@@ -313,7 +313,7 @@ proc runGit*(cwd: string, args: openArray[string], stdin = "",
              extraEnv: seq[(string, string)] = @[],
              okCodes: seq[int] = @[0],
              retryLock = false): GitResult =
-  ## Run git with optional index.lock retry backoff (50/150/400 ms, docs/04 §6).
+  ## Run git with optional index.lock retry backoff (50/150/400 ms).
   result = runGitOnce(cwd, args, stdin, timeoutMs, extraEnv, okCodes)
   if retryLock and result.code notin okCodes and not result.timedOut and
       isLockContention(result):

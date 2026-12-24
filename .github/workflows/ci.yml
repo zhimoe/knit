@@ -42,6 +42,10 @@ jobs:
         working-directory: knit
         run: ./scripts/check.sh
 
+      - name: Run UI smoke test in headless Chrome
+        working-directory: knit
+        run: bun scripts/ui-smoke.mjs --no-build
+
       - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
         working-directory: knit
         run: |
@@ -108,6 +112,10 @@ jobs:
       - name: Run static & type check gate (frontend + multi-target Nim)
         working-directory: knit
         run: ./scripts/check.sh
+
+      - name: Run UI smoke test in headless Chrome
+        working-directory: knit
+        run: bun scripts/ui-smoke.mjs --no-build
 
       - name: Run Nim unit tests with libgit2 (--mm:atomicArc)
         working-directory: knit

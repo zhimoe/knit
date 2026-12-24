@@ -2,7 +2,7 @@
 
 Knit 是多仓库 Git 桌面客户端。选择一个代码目录，即可在同一窗口查看各仓库状态、审阅提交、暂存改动、处理冲突和使用终端。
 
-**0.6.0 使用建议**　macOS 本地构建、启动和常规 Git 测试已通过。当前源码在快照写入失败或硬重置会覆盖未跟踪路径时中止操作。确认框标为“直接删除”的路径没有快照，重要文件请先另存。详见[可用性评估、修复和验证结果](docs/01-product.md)。
+**0.6.0 使用建议**　macOS 本地构建、启动和常规 Git 测试已通过。快照引用写入失败或硬重置会覆盖未跟踪路径时，Knit 会中止操作；确认框标为“直接删除”的路径没有快照。强推使用 `--force-with-lease` 并默认保护 `main` / `master`。重要工作区请保留独立备份，误操作后先检查 Shelf、`git reflog` 与 `git for-each-ref refs/knit`。
 
 ![Knit 多仓库工作区](docs/assets/preview.png)
 
@@ -41,13 +41,11 @@ cat "$out/paint"
 
 运行 `"$out/knit"` 可正常打开客户端。冒烟模式等待已配置的工作区完成扫描。运行 `sh scripts/test-smoke.sh "$out/knit"` 可在临时目录验证正常启动及故障处理，需要 Python 3。脚本最后一次启动预期会显示 boot failed。开发界面时可用[离线夹具](web/test/harness.html)检查布局，真实 Git 行为需在宿主内验证。
 
+界面回归可运行 `bun scripts/ui-smoke.mjs`（或 Node 22+ 的 `node scripts/ui-smoke.mjs`）：脚本会先构建前端，再用本机 headless Chrome / Edge 驱动离线夹具，覆盖 Log、Changes、冲突合并、弹窗、终端、主题与窄屏布局，并断言没有脚本错误或未实现的 IPC 调用。需要本机安装 Chrome / Edge / Chromium（可用 `CHROME_PATH` 指定）；`--no-build` 复用已有 `web/dist`，`--shots <dir>` 保存各界面截图，`--headed` 可在可见窗口中调试。
+
 ## 文档
 
-- [功能、缺陷与验证范围](docs/01-product.md)
-- [架构、线程与 IPC](docs/03-architecture.md) · [宿主模块](src/knit/README.md) · [前端模块](web/src/README.md)
-- [Git 读写与恢复边界](docs/04-git-layer.md) · [终端](docs/05-terminal.md)
-- [数据存储与隐私](docs/06-data-model.md) · [跨平台排错和回归清单](docs/07-pitfalls.md)
-- [交互与界面整改说明（前后对比）](docs/08-ui-rework.md)
+- [工程踩坑与防回归清单](docs/pitfalls.md)：改动相关模块前先对照，提交前按清单自检。
 
 ## 打包与发布
 
@@ -80,7 +78,7 @@ Nimi 依赖的提交固定在 `knit.nimble` 与 `nimble.lock` 中，并由 Nimbl
 powershell -ExecutionPolicy Bypass -File scripts/build-win.ps1
 ```
 
-便携目录通过 `knit.portable` 标记启用。宿主数据目录的覆盖规则见[数据存储](docs/06-data-model.md)。
+便携目录通过 `knit.portable` 标记启用：目录内数据写入程序旁 `data/`；单文件 exe 的数据写入系统用户目录。
 
 ### 维护者发版
 

@@ -1,4 +1,4 @@
-## Rolling redacted file logger (docs/03 §9, docs/07 M5.7, AGENTS.md §2).
+## Rolling redacted file logger.
 ##
 ## Built on top of `nimi/log` primitives while preserving Knit's `repoId` path
 ## hashing (`path#<repoId>`) and `<dataDir>/logs/knit.log` layout.

@@ -25,7 +25,7 @@ export interface SidebarRender {
   activeCount: number;
 }
 
-/** Subsequence match: "kt" finds "knit", matching docs/01 §4. */
+/** Subsequence match: "kt" finds "knit". */
 const isSubsequence = (hay: string, needle: string): boolean => {
   if (!needle) return true;
   let at = 0;

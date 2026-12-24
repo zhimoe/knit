@@ -1,7 +1,7 @@
 name: Release
 
 # Tag-driven release:
-#   1. bump the four version SSOT files, commit and push to main
+#   1. bump the version SSOT files (see README), commit and push to main
 #   2. git tag vX.Y.Z && git push origin vX.Y.Z
 #   3. this workflow runs the full macOS/Linux + Windows suites (unit,
 #      integration/IPC, platform smoke) and only then publishes the artifacts.

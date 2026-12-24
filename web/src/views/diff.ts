@@ -393,6 +393,11 @@ export function renderDiffBlock(options: DiffBlockOptions): string {
         <button class="diff-mode-btn ${mode === 'unified' ? 'active' : ''}" type="button" data-diffmode="unified" title="统一 diff">${icon('unified')}</button>
       </span>
       ${fileCount > 0 && fileIndex >= 0 ? `<span class="diff-index">${fileIndex + 1} / ${fileCount}</span>` : ''}
+      ${
+        path
+          ? `<button class="diff-nav diff-expand" type="button" data-action="expand-diff" title="全页面查看 diff（双击文件也可）">${icon('expand')}</button>`
+          : ''
+      }
     </div>`;
 
   return toolbar + renderDiffBodyOnly(options);

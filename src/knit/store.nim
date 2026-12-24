@@ -1,4 +1,4 @@
-## Settings / state persistence (docs/06 §4, §5).
+## Settings / state persistence.
 ##
 ## Every write goes through a temp file + rename so a kill during save cannot
 ## truncate the user's config.
@@ -200,7 +200,7 @@ proc saveUiState*(s: UiState) =
   node["drawerHeight"] = %s.drawerHeight
   writeJsonAtomic(dataDir() / "state.json", node)
 
-# --- repository index cache (docs/06 §5) ----------------------------------
+# --- repository index cache ----------------------------------------------
 
 var indexLock: Lock
 initLock(indexLock)
@@ -231,7 +231,7 @@ proc repoFromJson(node: JsonNode): Repo =
       conflicted: node["dirty"]{"conflicted"}.getInt(0))
 
 proc loadIndexFull*(root: string): IndexCache =
-  ## Load cached repos plus directory mtime tree for incremental scans (docs/06 §5).
+  ## Load cached repos plus directory mtime tree for incremental scans.
   acquire(indexLock)
   try:
     let node = readJson(dataDir() / "index.json")

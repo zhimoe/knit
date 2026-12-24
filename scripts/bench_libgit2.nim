@@ -1,4 +1,4 @@
-## Native in-process libgit2 benchmark vs docs/01 §4 performance budget.
+## Native in-process libgit2 benchmark against the performance budget.
 ##
 ## Usage:
 ##   nimble install -d && nimble setup

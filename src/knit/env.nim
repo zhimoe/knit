@@ -41,7 +41,7 @@ proc detectGitBinary*(): string =
 
 proc buildSanitizedGitEnv*(extra: openArray[(string, string)] = []): StringTableRef =
   ## Build a child-process environment inheriting the user's environment minus
-  ## `GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` / `GIT_PREFIX` (docs/04 §2),
+  ## `GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` / `GIT_PREFIX`,
   ## disabling optional read locks while keeping git credential helpers intact.
   result = when defined(windows): newStringTable(modeCaseInsensitive)
            else: newStringTable(modeCaseSensitive)

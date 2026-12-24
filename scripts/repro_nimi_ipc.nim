@@ -1,4 +1,4 @@
-## Regression & smoke verification for docs/03 §7.1 (Nimi background IPC under ARC).
+## Regression & smoke verification for Nimi background IPC under ARC.
 ##
 ##   nimble install -d && nimble setup
 ##   nim c -r --threads:on --mm:atomicArc scripts/repro_nimi_ipc.nim --smoke

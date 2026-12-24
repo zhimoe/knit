@@ -1,4 +1,4 @@
-// Wire types — must stay identical to src/knit/types.nim (docs/06 §2).
+// Wire types — must stay identical to src/knit/types.nim.
 
 export interface Dirty {
   staged: number;

@@ -287,7 +287,7 @@ export function bindEvents(): void {
       }
       const canCommit =
         Boolean(state.msg.trim()) && (stagedFiles(state.changes).length > 0 || state.amend) && state.busy !== '提交中…';
-      document.querySelectorAll<HTMLButtonElement>('[data-commit]').forEach((btn) => {
+      document.querySelectorAll<HTMLButtonElement>('button[data-commit]').forEach((btn) => {
         btn.disabled = !canCommit;
       });
       return;
@@ -978,7 +978,7 @@ export function bindEvents(): void {
     }
 
     // Commit row selection (supports ⌘/Ctrl multi-select & Shift range select)
-    const commitRow = target.closest<HTMLElement>('[data-commit]');
+    const commitRow = target.closest<HTMLElement>('.commit-row[data-commit]');
     if (commitRow) {
       const idx = Number(commitRow.dataset.commit ?? 0);
       const commits = visibleCommitList();
@@ -1195,7 +1195,7 @@ export function bindEvents(): void {
     }
 
     // Commit buttons & draft clear
-    const commitBtn = target.closest<HTMLElement>('[data-commit]');
+    const commitBtn = target.closest<HTMLElement>('button[data-commit]');
     if (commitBtn) {
       void submitCommit(commitBtn.dataset.commit === 'push');
       return;

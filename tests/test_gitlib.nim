@@ -1,5 +1,5 @@
 {.used.}
-## libgit2 vs git CLI parity tests (docs/04 §9 #5, docs/07 M1.1).
+## libgit2 vs git CLI parity tests.
 
 when defined(knitLibgit2):
   import std/[algorithm, os, unittest]

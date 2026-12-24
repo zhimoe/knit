@@ -56,7 +56,7 @@ proc mergeResolveSideWork(args: string, context: IpcCallContext): string =
     except CatchableError as e:
       result = errEnvelope("internal", e.msg)
 
-# --- interactive rebase (docs/07 M5.1) -------------------------------------
+# --- interactive rebase -----------------------------------------------------
 
 proc rebaseStateJson(st: RebaseStateInfo): JsonNode =
   %*{

@@ -1,5 +1,5 @@
 {.used.}
-## Interactive rebase tests (docs/04 §9 #4, docs/07 M5.1).
+## Interactive rebase tests.
 
 import std/[os, strutils, unittest]
 

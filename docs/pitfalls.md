@@ -1,4 +1,4 @@
-# 07 · 工程踩坑与防回归清单（Pitfalls & Lessons Learned）
+# 工程踩坑与防回归清单（Pitfalls & Lessons Learned）
 
 本文档记录 `knit`（以及底层宿主框架 `nimi`）在 Windows / macOS 实机验证与全库审计中踩过的真实坑点。**后续改动相关模块前请先对照本清单，避免同类问题反复回归。**
 
@@ -24,7 +24,7 @@
 - **禁止用原始字节切片截断字符串**（如 `s[0 ..< N]`）：会劈断中文等多字节 UTF-8 字符，导致前端 `JSON.parse` 失败或日志乱码。一律使用 [types.nim](../src/knit/types.nim) 的 `truncateUtf8(s, maxBytes)`。
 - **调用 limited 的响应上限为 250,000 字节**：
   - `Diff.chunk` 将 JSON 文本再包一层 JSON 字符串会触发二次转义膨胀（最高接近 2×），分块大小控制在 **96 KB** 且必须按 UTF-8 字符边界切分（[log_diff_svc.nim](../src/knit/services/log_diff_svc.nim)）。
-  - `previewHunks` 除行数上限（200 行）外必须设**字节预算**（140 KB），首行也必须受限，见[回归记录](01-product.md)。
+  - `previewHunks` 除行数上限（200 行）外必须设**字节预算**（140 KB），首行也必须受限。
   - `Diff.commit`/`Diff.workdir`/`Diff.range`/`Diff.chunk` 以及 `Branch.pull`/`merge`/`rebase` 返回前统一经过 `limited()`。
 
 ### 2.2 锁、并发与进程生命周期
@@ -103,17 +103,25 @@
   - 右键菜单重新打开时必须先 `close()` 上一个实例，防止全局事件监听器泄漏。
   - 后台 `repo:changed` 刷新时若用户正在 Changes 中选择代码行，应跳过重刷避免清空选区。
 
+### 3.3 UI 交互回归与冒烟测试
+
+- **禁止跨组件复用泛化的 `data-*` 属性做点击目标**：Changes 的提交按钮（`data-commit="normal"|"push"`）和 Log 提交行（`data-commit="0"`）共用了 `data-commit`，全局点击委托里 `target.closest('[data-commit]')` 先命中提交行分支，`Number('normal')` 为 `NaN` 后直接 `return`，两个提交按钮的点击永远到不了 `button[data-commit]` 处理器；`querySelectorAll('[data-commit]')` 还会把 Log 行当成按钮去改 `disabled`。事件委托选择器必须限定组件作用域（`.commit-row[data-commit]`、`button[data-commit]`）或改用互不重叠的属性名；每个按钮至少有一个真实 click 冒烟断言（核对触发的 IPC/状态变化），不能只断言 `disabled` 或文本。
+- **UI 重构删除 DOM 必须同步核对样式、入口与断言**：`4853571` 重排 Diff 工具栏时删掉了 `data-action="expand-diff"` 的全页展开按钮，但 `.diff-expand` 的 CSS 残留；冒烟测试点的是详情头部另一个同名 `expand-diff` 按钮，工具栏按钮消失不会被发现。删除或移动控件时同步清理 CSS、事件分支与测试引用，每个布局区域（详情头部、Changes 头部、Diff 工具栏）的入口各自保留存在 + 点击断言。
+- **依赖字体/尺寸测量的组件不可在 `display:none` 容器中初始化**：xterm 6 的 DOM 渲染器在 `new Terminal().open()` 时通过隐藏测量元素计算字符宽；终端抽屉此前在挂载后才切到 `open`，`.collapsed .term-body { display: none }` 让测量元素 `offsetWidth = 0`，行容器被设置成 `letter-spacing = cellWidth - 0`（约 7px，字符间距翻倍），且展开或 `fit()` 不会重新计算。必须在挂载前让容器可见（或在可见后显式触发重测），并在冒烟中断言关键计算样式（如 `.xterm-rows` 的 `letter-spacing` 为 `normal` / `0px`）。
+- **测试分层**：存在型/状态型断言只能证明元素渲染过，不能证明操作可用或布局正确；关键交互要断言“点击 → 副作用”，依赖尺寸/字体的视图要断言计算样式与面板尺寸。
+
 ---
 
 ## 4. 提交前防回归自检清单
 
-按改动范围选择以下回归项。历史案例与当前未解决的问题请分别参阅本页和[可用性评估](01-product.md)。
+按改动范围选择以下回归项。
 
 1. **Windows 路径**：是否把 `/` 路径直接传给了 Win32 API？是否假设了路径大小写敏感或硬编码 `/` 分割？
 2. **UTF-8 与响应大小**：有没有直接 `s[0 ..< N]` 截断？新 IPC 返回是否经过 `limited()`？
 3. **锁与进程**：`acquire(...)` 是否都有 `try ... finally: release(...)`？异步切换仓库是否检查了 `repoLoad.token`？
 4. **0 提交 / 无选中仓库**：空仓库（unborn HEAD）和未选中仓库时，新功能是否会报错或无响应？
-5. **CSS 类名完整度**：新增的所有 `class="..."` 在 `web/src/styles/` 中是否都有对应样式，且在浅色/深色主题下清晰可读？
+5. **CSS 类名完整度**：新增的所有 `class="..."` 在 `web/src/styles/` 中是否都有对应样式，且在浅色/深色主题下清晰可读？删除或重命名 DOM/类名时是否同步清理了 CSS、事件处理器与冒烟断言？
 6. **窄屏与分栏**：在 `1050×680` 下是否有跨栏溢出、文字裁切或底部被遮挡？
-7. **门禁全绿**：`./scripts/check.sh`（含 `windows-amd64` 交叉检查）+ `nim c -r --hints:off tests/test_all.nim` 全部通过。
+7. **门禁全绿**：`./scripts/check.sh`（含 `windows-amd64` 交叉检查）+ `nim c -r --hints:off tests/test_all.nim` + `bun scripts/ui-smoke.mjs --no-build` 全部通过。
 8. **真实窗口冒烟**：按照 [README](../README.md) 重新构建并运行冒烟，检查退出码、首帧仓库数和启动错误。
+9. **交互与布局回归**：每个可点击控件（尤其工具栏、提交区按钮）是否都有真实 click 冒烟断言并核对副作用，而不是只查 `disabled`/文本？依赖字体/尺寸的组件是否在可见容器中初始化，冒烟是否断言了关键计算样式（如 xterm 行容器 `letter-spacing`）？

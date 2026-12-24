@@ -1,4 +1,4 @@
-## Host → page real-time event channel (docs/03 §3.3).
+## Host → page real-time event channel.
 ##
 ## Built on top of Nimi v0.8.0's GC-free `queuePageEvent` (`core/pageevents.nim`):
 ## worker threads (`gitops`, `terminal`) and UI-thread file watchers push events

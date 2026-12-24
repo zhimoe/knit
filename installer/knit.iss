@@ -1,4 +1,4 @@
-; knit Windows Installer — Inno Setup 6 (docs/03 §8, docs/07 M5.6)
+; knit Windows Installer — Inno Setup 6
 ; Build with: iscc installer\knit.iss
 ;
 ; Uninstall strictly removes only installed binaries and temporary caches;

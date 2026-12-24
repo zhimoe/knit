@@ -1,4 +1,4 @@
-## Raw libgit2 C ABI bindings and handle helpers (docs/04, AGENTS.md §3).
+## Raw libgit2 C ABI bindings and handle helpers.
 ##
 ## Hard constraint: ALL `importc` bindings to libgit2 stay confined to this module.
 ## Every libgit2 handle is opened and freed within a single call via `defer`.

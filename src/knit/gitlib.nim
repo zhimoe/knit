@@ -1,6 +1,6 @@
-## Facade for libgit2 in-process read operations (docs/04, docs/07 M1.1).
+## Facade for libgit2 in-process read operations.
 ##
-## Raw `importc` C bindings live exclusively in `gitlib/ffi.nim` (AGENTS.md §3).
+## Raw `importc` C bindings live exclusively in `gitlib/ffi.nim`.
 
 proc hasLibgit2*(): bool =
   when defined(knitLibgit2): true

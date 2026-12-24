@@ -1,4 +1,4 @@
-## Conflict parsing for the three-pane merge view (docs/02 §3.7, docs/07 M4.1).
+## Conflict parsing for the three-pane merge view.
 ##
 ## We never implement merge semantics: ours/theirs/base come from the index
 ## (git show :2:/:3:/:1:), and conflict markers are only used to locate the
@@ -102,7 +102,7 @@ proc safeRelativePath(path: string): bool =
   true
 
 proc writeResolution*(repoPath, path, resolved: string): GitResult =
-  ## Write the result column back and stage it (docs/07 M4.3). Refuses paths
+  ## Write the result column back and stage it. Refuses paths
   ## escaping the repository root.
   if not safeRelativePath(path):
     return GitResult(code: -1, error: "拒绝写入仓库之外的路径")

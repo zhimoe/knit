@@ -722,6 +722,12 @@ export function renderTerminalOnly(focusInput = false): void {
     if (hasTerminal(tab.id) && terminalRepo(tab.id) !== repo.path) disposeTerminal(tab.id);
   }
 
+  // Make the drawer visible before mounting xterm instances: xterm measures
+  // glyph width from the DOM when it opens, and a hidden host (display:none
+  // from `.collapsed`) measures as 0, leaving a huge letter-spacing.
+  terminal.className = `terminal-drawer ${state.termOpen ? 'open' : 'collapsed'}`;
+  if (splitter) splitter.classList.toggle('hidden', !state.termOpen);
+
   if (!document.getElementById('termBody') || !terminal.querySelector('.term-head')) {
     terminal.innerHTML = renderTerminalHeader(
       repo,
@@ -758,8 +764,6 @@ export function renderTerminalOnly(focusInput = false): void {
   const empty = document.getElementById('termEmpty');
   if (empty) empty.hidden = state.termTabs.length > 0;
 
-  terminal.className = `terminal-drawer ${state.termOpen ? 'open' : 'collapsed'}`;
-  if (splitter) splitter.classList.toggle('hidden', !state.termOpen);
   if (!state.termOpen) {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.closest('.term-xterm')) focused.blur();

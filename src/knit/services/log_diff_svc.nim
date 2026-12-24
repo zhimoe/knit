@@ -223,7 +223,7 @@ proc cleanOldBlobs() =
 
 proc diffData(d: DiffFile): string =
   ## Inline small diffs; large ones live in blobs/<token>.json and are pulled
-  ## by Diff.chunk (docs/03 §3.2). The preview keeps the first 200 rows.
+  ## by Diff.chunk. The preview keeps the first 200 rows.
   let fullNode = toJson(d)
   let text = $fullNode
   if text.len <= InlineLimit:
@@ -438,7 +438,7 @@ proc reflogWork(args: string, context: IpcCallContext): string =
       result = errEnvelope("internal", e.msg)
 
 proc blameWork(args: string, context: IpcCallContext): string =
-  ## Docs/04 §3.5, docs/07 M5.3: segmented blame (<= 2000 lines per call, <= 240 KB).
+  ## Segmented blame (<= 2000 lines per call, <= 240 KB).
   {.cast(gcsafe).}:
     try:
       let node = payload(args)

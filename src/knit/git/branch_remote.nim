@@ -37,7 +37,7 @@ proc pushCurrent*(repoPath: string, includeTags = false): GitResult =
     result = runGit(repoPath, args, timeoutMs = 300_000)
 
 proc pushForceWithLease*(repoPath: string, protectedBranches: seq[string]): GitResult =
-  ## Force push using --force-with-lease; refuses protected branches (docs/04 §8).
+  ## Force push using --force-with-lease; refuses protected branches.
   let branchRes = runGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"])
   if branchRes.code != 0:
     return branchRes
@@ -55,7 +55,7 @@ proc pruneWorktrees*(repoPath: string): GitResult =
 # --- daily branch & remote operations --------------------------------------
 
 proc fetchAll*(repoPath: string): GitResult =
-  ## Fetch all remotes and prune stale remote-tracking refs (docs/04 §4).
+  ## Fetch all remotes and prune stale remote-tracking refs.
   runGit(repoPath, ["fetch", "--all", "--prune"], timeoutMs = 300_000)
 
 proc pullCurrent*(repoPath: string, rebase = false): GitResult =

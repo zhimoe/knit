@@ -375,7 +375,7 @@ proc worktreeAddWork(args: string, context: IpcCallContext): string =
       var dir = optStr(node, "dir").strip()
       let handId = newHandId()
       if dir.len == 0:
-        # docs/05 §1: <root>/.knit/hands/<repo>-<handId>/
+        # <root>/.knit/hands/<repo>-<handId>/
         let settings = loadSettings()
         let baseRoot = if settings.root.len > 0 and dirExists(settings.root):
                          settings.root

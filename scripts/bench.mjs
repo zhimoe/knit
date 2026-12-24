@@ -5,7 +5,7 @@
 //   node scripts/bench.mjs --root C:/Users/zhimoe/code
 //   node scripts/bench.mjs --root . --limit 30 --repeat 3
 //
-// 输出表用于 docs/01-product.md §4 的预算比对（目标值写在表右边的 budget 列）。
+// 输出表用于性能预算比对（目标值写在表右边的 budget 列）。
 
 import { execFile } from 'node:child_process';
 import { readdirSync, existsSync } from 'node:fs';
@@ -100,7 +100,7 @@ console.log(`\n${pad('汇总', 34)}${pad('status', 11)}${pad('log', 12)}`);
 console.log(`${pad('p50', 34)}${num(quantile(allStatus, 0.5))}${num(quantile(allLog, 0.5))}`);
 console.log(`${pad('p95', 34)}${num(quantile(allStatus, 0.95))}${num(quantile(allLog, 0.95))}`);
 
-// docs/01 §4 预算：30 仓库首轮全量 status ≤ 400 ms（in-process libgit2 目标）。
+// 性能预算：30 仓库首轮全量 status ≤ 400 ms（in-process libgit2 目标）。
 // 这里量的是 CLI 版本，作为 M0 基线；M1.1 换成 libgit2 后应显著下降。
 const totalP50 = allStatus.reduce((a, b) => a + b, 0) / repeat;
 console.log(`\nCLI 基线：${repos.length} 个仓库全量 status ≈ ${totalP50.toFixed(0)} ms（顺序执行）`);

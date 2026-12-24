@@ -1,4 +1,4 @@
-## Real temporary repositories for the git-layer tests (docs/04 §9).
+## Real temporary repositories for the git-layer tests.
 
 import std/[os, strutils]
 
