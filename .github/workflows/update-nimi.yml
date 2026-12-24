@@ -1,0 +1,56 @@
+name: Update Nimi dependency
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-nimi
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Install libgit2
+        run: brew list libgit2 >/dev/null 2>&1 || brew install libgit2
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Nim 2.4.2
+        uses: jiro4989/setup-nim-action@v2.3.1
+        with:
+          nim-version: '2.4.2'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check and update Nimi (<1.0 latest tag)
+        id: update
+        run: ./scripts/update-nimi.sh
+
+      - name: Validate updated Nimi dependency
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          ./scripts/check.sh
+          nim c -r --hints:off tests/test_all.nim
+          bun scripts/ui-smoke.mjs --no-build
+
+      - name: Commit and push update to main
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add knit.nimble nimble.lock
+          git commit -m "build: 自动更新 Nimi 依赖至 ${{ steps.update.outputs.new_tag }}"
+          git push origin HEAD:main
